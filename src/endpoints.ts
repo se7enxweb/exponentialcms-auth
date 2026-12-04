@@ -136,10 +136,15 @@ export function exponentialServer(site: string, options: ExponentialServerOption
  */
 export function serverFromMetadata(metadata: ProviderMetadata, kind: AuthorizationServer['kind'] = 'oidc'): AuthorizationServer {
   if (!isMetadata(metadata)) throw new AuthError('discovery_invalid', 'The discovery document lacks issuer, authorization_endpoint or token_endpoint');
+  const issuerUrl = assertSecureUrl(metadata.issuer, 'issuer');
+  // http is accepted for localhost only, and only when the issuer itself is on localhost: a document of a real
+  // provider that points an endpoint at http://localhost is refused
+  const issuerLocal = issuerUrl.protocol === 'http:';
   const check = (value: string | undefined, name: string): string | undefined => {
     if (value === undefined) return undefined;
     if (typeof value !== 'string') throw new AuthError('discovery_invalid', `${name} is not a string`);
-    assertSecureUrl(value, name);
+    const parsed = assertSecureUrl(value, name);
+    if (parsed.protocol === 'http:' && !issuerLocal) throw new AuthError('insecure_transport', `${name} must use https`);
     return value;
   };
   const server: AuthorizationServer = {
@@ -181,8 +186,8 @@ export async function discoverExponential(site: string, options: ExponentialServ
   if (options.fetch) fetchOptions.fetch = options.fetch;
   const { metadata } = await detectKernelPieces(base.siteRoot ?? site, fetchOptions);
   if (!metadata) return base;
-  const root = new URL(base.siteRoot ?? site);
-  if (new URL(metadata.issuer).origin !== root.origin) {
+  // the issuer must be the site exactly (OpenID Connect Discovery section 4.3): no normalizing of slashes or case
+  if (metadata.issuer !== (base.siteRoot ?? site)) {
     throw new AuthError('discovery_invalid', 'The issuer of the discovery document is not the site');
   }
   const discovered = serverFromMetadata(metadata, 'exponential');

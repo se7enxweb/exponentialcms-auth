@@ -84,7 +84,7 @@ embedded web view, which would let the app read the password and the 2FA code.
 ### 2.2 Refresh
 
 - A `TokenManager` keeps the token set and refreshes `skewSeconds` (default 60) before `expiresAt`. Refreshes are
-  **single-flight**: concurrent callers share one request, which matters because the kernel rotates the refresh token
+  **single-flight per manager**: concurrent callers share one request, which matters because the kernel rotates the refresh token
   and a second parallel refresh with the old token would fail (and with reuse detection would log the user out).
 - After a 401 the client strategy forces one refresh and retries once (`onUnauthorized`).
 - `invalid_grant` on refresh means the grant is gone (expired, user disabled, client deauthorized): the manager
@@ -97,7 +97,7 @@ The browser never sees a token. The framework's server is a **confidential clien
 uses PKCE too).
 
 - `GET /auth/login?returnTo=/path` makes state, verifier and nonce, stores them with the return path in a
-  **transaction cookie** (encrypted, HttpOnly, `SameSite=Lax`, ten minutes, `__Host-` prefix and so `Path=/`), and
+  **transaction cookie** of its own (named after a hash of the state, so parallel sign-ins in two tabs both work; at most five; encrypted, HttpOnly, `SameSite=Lax`, ten minutes, `__Host-` prefix and so `Path=/`), and
   redirects to the authorization endpoint. `Lax` is needed because the callback is a top-level navigation from the
   site.
 - `GET /auth/callback` checks the state against the transaction cookie in constant time, exchanges the code (secret +
@@ -119,7 +119,7 @@ uses PKCE too).
 | Platform | Default | Choices and warnings |
 |---|---|---|
 | Server (BFF) | encrypted HttpOnly cookie | Recommended for every SSR app. |
-| Browser SPA | `memory` | `memory`: lost on reload; the next `login()` passes the site silently when the site session lives and the client is already authorized (no consent page). `session` (`sessionStorage`): survives reload in the tab, readable by any script on the origin (XSS). `local` (`localStorage`): also shared between tabs and kept after closing the browser, the widest exposure: allowed only with `allowPersistentStorage: true` and warned about once. Custom storage objects are accepted. |
+| Browser SPA | `memory` | `memory`: lost on reload; the next `login()` passes the site silently when the site session lives and the client is already authorized (no consent page). `session` (`sessionStorage`): survives reload in the tab, readable by any script on the origin (XSS). `local` (`localStorage`): also shared between tabs and kept after closing the browser, the widest exposure: allowed only with `allowPersistentStorage: true`; both give a warning each time an auth is created with them. Tabs that share storage refresh under a Web Lock and store the result inside it. Custom storage objects are accepted. |
 | Native apps | the platform's secure store (Keychain, Keystore) | The package gives a `TokenStorage` interface; Expo, Electron and Tauri adapters plug their secure store in. |
 
 ### 2.5 Registration, password reset, account pages
@@ -158,13 +158,15 @@ the kernel offers OIDC: the validated `id_token` and the UserInfo endpoint.
 | Token theft by XSS (SPA) | `memory` by default; persistent storage needs an explicit opt-in and warns; BFF recommended for anything server-rendered. Tokens never in URLs (`Authorization` header only; `AllowTokenInQuery` stays off). |
 | Token leaks in logs and errors | Error messages never contain tokens, codes, verifiers or secrets (tested); `TokenSet` has a `toJSON`-safe redaction helper `redactTokens`. |
 | Cookie theft / tampering | AES-256-GCM with the cookie name as additional data, HttpOnly, Secure, SameSite=Lax, `__Host-` prefix, absolute expiry inside the payload, key rotation. |
-| CSRF on logout and refresh | POST only, same-origin check (`Origin` or `Sec-Fetch-Site`); `SameSite=Lax` keeps the session cookie off cross-site POSTs. |
-| Refresh token replay | The kernel rotates on refresh; single-flight refresh in the SDK so the app never replays a rotated token itself. Reuse detection on the server is a proposed kernel piece. |
+| CSRF on logout and refresh | POST only; `Sec-Fetch-Site: same-origin`, or an allowed `Origin` for same-site, cross-site or no Fetch Metadata; `SameSite=Lax` keeps the session cookie off cross-site POSTs. |
+| Refresh token replay | The kernel rotates on refresh. The SDK refreshes once per grant per manager, per browser (Web Locks) and per BFF coordinator (in-process by default; shared or sticky sessions across instances), so the app does not replay a rotated token itself. A refresh never overwrites a newer sign-in or a sign-out (generation check), and a refused refresh adopts newer stored tokens before clearing. Reuse detection on the server is a proposed kernel piece, a priority. |
+| Stolen refresh token | On 6.0.15 it works for `RefreshTokenTTL`, sliding with every refresh, and logout revokes nothing. The BFF ends its sessions `absoluteMaxAgeSeconds` after the sign-in. Real defence needs the kernel pieces `revocation` and `refreshReuseDetection`. |
+| Transient failures read as refusals | Only `invalid_grant`, `invalid_client`, `unauthorized_client` (and the kernel's 400 `Specified refresh-token does not exist.` on the refresh grant) end a session; HTTP 5xx, `server_error`, `temporarily_unavailable`, HTML and other non-OAuth answers keep it. |
 | Clock skew | Refresh 60 s early; `id_token` checks allow 60 s tolerance (configurable); `expires_in` is turned into an absolute time when the answer arrives. |
 | Replay of the callback | Transaction removed on first use; a second callback with the same `state` is refused. |
 | id_token forgery | Signature checked with a key of the issuer's JWKS (by `kid`), `alg` from an allow-list (RS256, PS256, ES256; never `none` or HMAC with a public key), `iss` exact, `aud` contains the client, `azp` when several audiences. Unknown `kid` refetches the JWKS at most once per cooldown. |
 | Discovery spoofing | The discovery document's `issuer` must equal the issuer asked for; `https` only (except `localhost` for development). |
-| Logout that does not log out | Local tokens and cookies are always cleared; server-side revocation is used where offered (missing in the kernel today, so a stolen token lives until `TokenTTL`). Documented. |
+| Logout that does not log out | Local tokens and cookies are always cleared; server-side revocation is used where offered. Missing in the kernel today: a stolen access token lives until `TokenTTL`, a stolen refresh token for `RefreshTokenTTL` (sliding). Documented. |
 | 2FA bypass through an API | The SDK has no password grant and never sends codes; all second factors stay on the web form. |
 
 ## 4. Missing kernel pieces (proposed; the kernel is not changed by this package)
@@ -180,8 +182,9 @@ Each is a named `KernelPieceName` in the package; a feature that needs one throw
 | `nonce` | `oauth/authorize` accepts `nonce`, stores it with the code (`ezprest_authcode.nonce`), returns it in the `id_token` | Binds the `id_token` to the browser transaction. |
 | `tokenType` | Token answer adds `"token_type": "Bearer"` and `scope` (the granted scope) | RFC 6749 section 5.1; libraries require `token_type`. |
 | `jsonErrors` | Token endpoint errors as `application/json` `{ "error": "...", "error_description": "..." }` with `Cache-Control: no-store` (RFC 6749 section 5.2) | Today plain text; the SDK parses both. |
-| `revocation` | `POST /api/auth/v1/oauth/revoke` with `token`, `token_type_hint`, `client_id` (+ secret) → `200` always (RFC 7009); revoking a refresh token also deletes its access tokens | Real logout. |
-| `refreshReuseDetection` | A refresh token used twice revokes the whole grant (token family id column on `ezprest_token`) | OAuth 2.1 / BCP for public clients. |
+| `revocation` (**priority**) | `POST /api/auth/v1/oauth/revoke` with `token`, `token_type_hint`, `client_id` (+ secret) → `200` always (RFC 7009); revoking a refresh token also deletes its access tokens | Real logout. |
+| `grantErrors` | `ezpOauthUtility::doRefreshToken` answers an unknown refresh token with `invalidGrant()` (today: 400, plain text `Specified refresh-token does not exist.`); the code grant answers an unknown or expired code with `invalid_grant` (today: 401 JSON `invalid_token` / `expired_token`) | RFC 6749 section 5.2; the SDK maps both today. |
+| `refreshReuseDetection` (**priority**) | A refresh token used twice revokes the whole grant (token family id column on `ezprest_token`) | OAuth 2.1 / BCP for public clients; with revocation, the only defence against a stolen refresh token. |
 | `userinfo` | `GET /api/auth/v1/oauth/userinfo` (Bearer) → the `id_token` claims | Standard profile lookup; GraphQL `currentUser` is the stopgap. |
 | `endSession` | `GET /user/logout?post_logout_redirect_uri=&state=&id_token_hint=` (OIDC RP-Initiated Logout), the redirect checked against the client's registered addresses | Lets an app end the site session and come back. |
 | `scopedTokens` | Tokens carry the granted scopes and the REST/GraphQL layers enforce them as for API keys (`graphql:read`, `graphql:write` ...) | Least privilege for third-party apps. |

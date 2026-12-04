@@ -9,14 +9,18 @@ import type { FetchLike } from './endpoints.js';
 
 /** The missing pieces, with the endpoint or signature proposed for each. */
 export const KERNEL_PIECES = {
+  // Priority: without these two a stolen refresh token keeps working for RefreshTokenTTL (sliding, 30 days by
+  // default) and a logout revokes nothing on the server.
+  revocation: 'POST /api/auth/v1/oauth/revoke with token, token_type_hint, client_id[, client_secret] -> 200 (RFC 7009)',
+  refreshReuseDetection: 'a refresh token used twice revokes the whole grant (token family)',
+  grantErrors:
+    'ezpOauthUtility::doRefreshToken answers an unknown refresh token with invalidGrant() (400 invalid_grant, today 400 text "Specified refresh-token does not exist."); the code grant answers an unknown or expired code with invalid_grant (today 401 invalid_token / expired_token)',
   discovery: 'GET /.well-known/openid-configuration (and /.well-known/oauth-authorization-server, RFC 8414)',
   jwks: 'GET /api/auth/v1/oauth/jwks -> { keys: JWK[] } with kid',
   idToken: 'token answer adds id_token (JWS: iss, sub, aud, exp, iat, auth_time, nonce, amr) for scope=openid',
   nonce: 'oauth/authorize accepts nonce, stores it with the code, returns it in the id_token',
   tokenType: 'token answer adds "token_type": "Bearer" and the granted "scope" (RFC 6749 section 5.1)',
   jsonErrors: 'token endpoint errors as application/json { error, error_description } (RFC 6749 section 5.2)',
-  revocation: 'POST /api/auth/v1/oauth/revoke with token, token_type_hint, client_id[, client_secret] -> 200 (RFC 7009)',
-  refreshReuseDetection: 'a refresh token used twice revokes the whole grant (token family)',
   userinfo: 'GET /api/auth/v1/oauth/userinfo (Bearer) -> the id_token claims',
   endSession: 'GET /user/logout?post_logout_redirect_uri=&state=&id_token_hint= (OIDC RP-Initiated Logout)',
   scopedTokens: 'access tokens carry the granted scopes and the API enforces them as for API keys',
@@ -97,8 +101,8 @@ export interface ProviderMetadata {
 }
 
 /**
- * The kernel pieces a discovery document shows. `tokenType`, `jsonErrors`, `refreshReuseDetection` and
- * `scopedTokens` cannot be seen in it and are never reported; the package works without them.
+ * The kernel pieces a discovery document shows. `tokenType`, `jsonErrors`, `grantErrors`, `refreshReuseDetection`
+ * and `scopedTokens` cannot be seen in it and are never reported; the package works without them.
  *
  * @example
  * ```ts
@@ -129,7 +133,12 @@ export function piecesFromMetadata(metadata: ProviderMetadata): Set<KernelPieceN
 
 /**
  * Reads the site's discovery document and returns the kernel pieces it offers, with the document. A site without
- * one (every Exponential up to 6.0.15) answers an empty set and `metadata: undefined`; so does a network error.
+ * one (every Exponential up to 6.0.15) answers an empty set and `metadata: undefined`.
+ *
+ * Fallback: a network error, a timeout, an HTTP error or an unreadable document also answer the empty set, so a site
+ * that is down looks like 6.0.15 and features are guarded rather than broken. Detection only decides which
+ * features the package offers; it is never a security decision. Where it matters (or to avoid the request), declare
+ * the pieces yourself: `exponentialServer(site, { pieces: [...] })`.
  *
  * @param site - The site's address, e.g. `https://www.example.com`.
  *

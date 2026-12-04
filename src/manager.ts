@@ -1,11 +1,13 @@
 /**
  * Keeps a user's tokens, refreshes them before they expire, and hands the current access token to
- * `@exponentialcms/client`. Refreshes are single-flight: Exponential rotates the refresh token on every refresh, so
- * two parallel refreshes with the same token would make the second one fail.
+ * `@exponentialcms/client`. Refreshes are single-flight within one manager: Exponential rotates the refresh token on
+ * every refresh, so two parallel refreshes with the same token would make the second one fail. Several managers
+ * sharing one storage (browser tabs) are coordinated by the storage itself: a refresh stores its result only when
+ * the stored refresh token is still the one it used, and a refused refresh adopts newer tokens instead of clearing.
  */
 
 import type { AuthStrategy } from '@exponentialcms/client';
-import { AuthError, OAuthError } from './errors.js';
+import { AuthError, isGrantRefused } from './errors.js';
 import { isExpiring, type TokenSet } from './flow.js';
 
 /** Where a TokenManager keeps the tokens (memory by default). Implement it with a secure store on native apps. */
@@ -55,6 +57,8 @@ export class TokenManager {
   private lastRefreshAt = -Infinity;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private auto = false;
+  /** Bumped by set() and clear(): a refresh started before a sign-in or sign-out never overwrites its result. */
+  private generation = 0;
 
   constructor(options: TokenManagerOptions) {
     this.options = options;
@@ -70,6 +74,7 @@ export class TokenManager {
 
   /** Stores tokens of a new sign-in. */
   async set(tokens: TokenSet): Promise<void> {
+    this.generation += 1;
     await this.storage.set(tokens);
     this.options.onChange?.(tokens, 'set');
     this.reschedule(tokens);
@@ -77,6 +82,7 @@ export class TokenManager {
 
   /** Forgets the tokens (sign-out on this side; revoke them on the server where it can). */
   async clear(reason: TokenChangeReason = 'clear'): Promise<void> {
+    this.generation += 1;
     this.stopTimer();
     await this.storage.set(undefined);
     this.options.onChange?.(undefined, reason);
@@ -96,30 +102,49 @@ export class TokenManager {
   }
 
   /**
-   * Refreshes now. Concurrent calls share one request. A refused refresh (`invalid_grant`, `invalid_client`)
-   * clears the tokens and throws AuthError `login_required`; a network error keeps them and throws.
+   * Refreshes now. Concurrent calls share one request. A refused refresh (`invalid_grant`, `invalid_client`,
+   * `unauthorized_client`) clears the tokens and throws AuthError `login_required`, unless the storage meanwhile
+   * holds newer tokens (another tab refreshed, or the user signed in again): those are adopted. A transient failure
+   * (network, HTTP 5xx) keeps the tokens and throws. A refresh whose result arrives after set() or clear(), or after
+   * the stored refresh token changed, does not overwrite the newer state.
    */
   refresh(): Promise<TokenSet> {
     if (this.inflight) return this.inflight;
     const run = (async () => {
+      const generation = this.generation;
       const tokens = await this.storage.get();
-      if (!tokens?.refreshToken) {
+      const used = tokens?.refreshToken;
+      if (!used) {
         throw new AuthError('login_required', 'There is no refresh token; sign in again');
       }
+      // the state is still the one this refresh started from
+      const unchanged = async (): Promise<{ same: boolean; current: TokenSet | undefined }> => {
+        const current = await this.storage.get();
+        return { same: this.generation === generation && current?.refreshToken === used, current };
+      };
       let next: TokenSet;
       try {
-        next = await this.options.refresh(tokens.refreshToken);
+        next = await this.options.refresh(used);
       } catch (error) {
-        if (error instanceof OAuthError && (error.error === 'invalid_grant' || error.error === 'invalid_client' || error.error === 'unauthorized_client')) {
-          await this.clear('login_required');
-          throw new AuthError('login_required', 'The server refused the refresh; sign in again', { cause: error });
+        const refused = isGrantRefused(error) || (error instanceof AuthError && error.code === 'login_required');
+        if (!refused) throw error;
+        const { same, current } = await unchanged();
+        if (!same) {
+          if (current) return current;
+          throw new AuthError('login_required', 'Signed out while refreshing', { cause: error });
         }
-        if (error instanceof AuthError && error.code === 'login_required') {
-          await this.clear('login_required');
-        }
-        throw error;
+        await this.clear('login_required');
+        throw new AuthError('login_required', 'The server refused the refresh; sign in again', { cause: error });
       }
-      if (!next.refreshToken) next = { ...next, refreshToken: tokens.refreshToken };
+      if (!next.refreshToken) next = { ...next, refreshToken: used };
+      const { same: untouched, current } = await unchanged();
+      // a refresh function that stored its own result already (the browser's, inside its Web Lock) counts as untouched
+      const same = untouched || (this.generation === generation && current?.refreshToken === next.refreshToken);
+      if (!same) {
+        // a newer sign-in, a sign-out or another tab's refresh came first: keep that
+        if (current) return current;
+        throw new AuthError('login_required', 'Signed out while refreshing');
+      }
       await this.storage.set(next);
       this.lastRefreshAt = this.now();
       this.options.onChange?.(next, 'refresh');

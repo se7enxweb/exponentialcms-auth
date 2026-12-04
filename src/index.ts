@@ -12,7 +12,7 @@
  */
 
 export { base64UrlDecode, base64UrlEncode, randomString, sha256, timingSafeEqual } from './crypto.js';
-export { AuthError, OAuthError } from './errors.js';
+export { AuthError, OAuthError, isGrantRefused } from './errors.js';
 export type { AuthErrorCode } from './errors.js';
 export {
   KERNEL_PIECES,

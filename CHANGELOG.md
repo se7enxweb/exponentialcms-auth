@@ -23,5 +23,16 @@
 - Added: `@exponentialcms/auth/oidc`: `discover()`, `createJwksCache()`, `validateIdToken()` (RS256, PS256, ES256;
   iss, aud, azp, exp, iat, nbf, nonce, auth_time), `idTokenValidator()`, `fetchUserInfo()` and `decodeJwt()`.
 - Added: `@exponentialcms/auth/sveltekit`: `exponentialAuthHandle()`.
+- Added: `isGrantRefused()` and `OAuthError.transient`: only a refusal of the grant ends a session; HTTP 5xx,
+  `server_error`, `temporarily_unavailable` and non-OAuth answers keep it.
+- Added: The kernel's real answers are read as such: a dead refresh token (400, `Specified refresh-token does not
+  exist.`) and an unknown or expired code (401 `invalid_token` / `expired_token`) mean `invalid_grant` (kernel piece
+  `grantErrors`).
+- Added: Refresh coordination: a generation check in `TokenManager` (a late refresh never overwrites a sign-in or a
+  sign-out), compare-and-clear on refusals, Web Locks between browser tabs, and `RefreshCoordinator` /
+  `memoryRefreshCoordinator()` for the BFF.
+- Added: An absolute session lifetime in the BFF (`absoluteMaxAgeSeconds`, 30 days), one transaction cookie per
+  sign-in (`maxPendingSignIns`), Fetch Metadata with an Origin allow-list, an HKDF-derived cookie key id, and a
+  bounded use of stale JWKS keys when the provider is down.
 - Added: `docs/design.md` with what the kernel offers, the flows, the threat model and the missing kernel pieces with
   proposed endpoints; `docs/guide.md`.

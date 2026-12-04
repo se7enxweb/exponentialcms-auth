@@ -10,6 +10,31 @@ import type { MockServer } from '@exponentialcms/mock';
 import { base64UrlEncode, sha256 } from '../../src/crypto.js';
 import { createSigner, type Signer } from './jwt.js';
 
+/** The token endpoint's answers of Exponential 6.0.15, byte for byte as the kernel writes them. */
+export const KERNEL_ANSWERS = {
+  /** ezpOauthInvalidRequestException("Specified refresh-token does not exist."): ezpRestOauthErrorStatus, body = message. */
+  unknownRefreshToken: (): Response => new Response('Specified refresh-token does not exist.', { status: 400 }),
+  /** ezpOauthInvalidTokenException: ezpOauthRequired, 401, JSON body and a WWW-Authenticate challenge. */
+  unknownCode: (): Response =>
+    new Response('{"error":"invalid_token","error_description":"Specified authorization code does not exist."}', {
+      status: 401,
+      headers: {
+        'Content-Type': 'application/json; charset=UTF-8',
+        'WWW-Authenticate': "OAuth realm='Exponential REST', error='invalid_token', error_description='Specified authorization code does not exist.'",
+      },
+    }),
+  /** ezpOauthExpiredTokenException. */
+  expiredCode: (): Response =>
+    new Response('{"error":"expired_token","error_description":"Authorization code expired on 2026-12-04 10:00:00"}', {
+      status: 401,
+      headers: { 'Content-Type': 'application/json; charset=UTF-8', 'WWW-Authenticate': "OAuth realm='Exponential REST', error='expired_token'" },
+    }),
+  /** invalidGrant(): "invalid_grant: <reason>". */
+  invalidGrant: (reason: string): Response => new Response(`invalid_grant: ${reason}`, { status: 400 }),
+  /** INVALID_CLIENT as the message of ezpOauthInvalidRequestException. */
+  invalidClient: (): Response => new Response('invalid_client', { status: 400 }),
+};
+
 export interface FakeClient {
   clientId: string;
   secret?: string;
@@ -33,6 +58,7 @@ interface Grant {
   redirectUri: string;
   nonce?: string;
   scope?: string;
+  expiresAt?: number;
 }
 
 export interface RecordedCall {
@@ -162,6 +188,7 @@ export class FakeProvider {
     if (nonce !== null) grant.nonce = nonce;
     const scope = p.get('scope');
     if (scope !== null) grant.scope = scope;
+    grant.expiresAt = this.now() + (this.options.tokenTtl ?? 3600) * 1000;
     this.codes.set(code, grant);
     return back({ code, expires_in: String(this.options.tokenTtl ?? 3600) });
   }
@@ -183,11 +210,16 @@ export class FakeProvider {
     const missing = ['grant_type', 'client_id'].filter((n) => !(n in form));
     if (missing.length > 0) return this.plain(400, `Missing ${missing.join(', ')} parameter.`);
     const client = this.authenticate(form);
-    if (!client) return this.plain(400, 'invalid_client');
+    if (!client) return KERNEL_ANSWERS.invalidClient();
     if (form['grant_type'] === 'authorization_code') {
       const grant = this.codes.get(form['code'] ?? '');
       this.codes.delete(form['code'] ?? '');
-      if (!grant || grant.clientId !== client.clientId) return this.plain(400, 'invalid_grant: Specified authorization code does not exist.');
+      // as ezpOauthUtility::doRefreshTokenWithAuthorizationCode: an unknown code is ezpOauthInvalidTokenException
+      // (401 JSON invalid_token), a code of another client invalidGrant() (400 text), an expired one
+      // ezpOauthExpiredTokenException (401 JSON expired_token)
+      if (!grant) return KERNEL_ANSWERS.unknownCode();
+      if (grant.clientId !== client.clientId) return this.plain(400, 'invalid_grant: Specified authorization code does not exist.');
+      if (grant.expiresAt !== undefined && grant.expiresAt < this.now()) return KERNEL_ANSWERS.expiredCode();
       if (grant.redirectUri !== form['redirect_uri']) return this.plain(400, 'invalid_request');
       if (grant.challenge !== undefined) {
         const verifier = form['code_verifier'] ?? '';
@@ -198,7 +230,10 @@ export class FakeProvider {
     }
     if (form['grant_type'] === 'refresh_token') {
       const old = this.refreshTokens.get(form['refresh_token'] ?? '');
-      if (!old || old.clientId !== client.clientId) return this.plain(400, 'invalid_grant: Specified refresh-token does not exist.');
+      // as ezpOauthUtility::doRefreshToken: an unknown refresh token is ezpOauthInvalidRequestException (400, the
+      // sentence as plain text), one of another client invalidGrant() (400 text)
+      if (!old) return KERNEL_ANSWERS.unknownRefreshToken();
+      if (old.clientId !== client.clientId) return this.plain(400, 'invalid_grant: Specified refresh-token does not exist.');
       this.refreshTokens.delete(form['refresh_token'] ?? '');
       this.accessTokens.delete(old.access);
       const grant: Grant = { clientId: old.clientId, userId: old.userId, redirectUri: old.redirectUri };

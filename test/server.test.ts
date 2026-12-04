@@ -58,7 +58,7 @@ test('login: 302 to the authorization endpoint with PKCE, a sealed HttpOnly Secu
   assert.equal(location.searchParams.get('code_challenge_method'), 'S256');
   assert.equal(location.searchParams.has('client_secret'), false);
   const [cookie] = cookiesOf(response);
-  assert.match(cookie ?? '', /^__Host-exp-auth-tx=v1\./);
+  assert.match(cookie ?? '', /^__Host-exp-auth-tx-[A-Za-z0-9_-]{16}=v1\./);
   assert.match(cookie ?? '', /; Path=\/; Max-Age=600; HttpOnly; Secure; SameSite=Lax$/);
   assert.ok(!(cookie ?? '').includes(location.searchParams.get('state') ?? '###'), 'the state is sealed, not readable');
   assert.equal((await handlers.login(new Request(`${APP}/auth/login`, { method: 'POST' }))).status, 405);
@@ -71,7 +71,7 @@ test('callback: exchanges the code with secret and verifier, sets the session co
   assert.equal(response.headers.get('location'), '/account?tab=1');
   assert.equal(response.headers.get('referrer-policy'), 'no-referrer');
   const set = cookiesOf(response);
-  assert.ok(set.some((c) => /^__Host-exp-auth-tx=; Path=\/; Max-Age=0/.test(c)));
+  assert.ok(set.some((c) => /^__Host-exp-auth-tx-[A-Za-z0-9_-]{16}=; Path=\/; Max-Age=0/.test(c)));
   const session = set.find((c) => c.startsWith('__Host-exp-session=v1.')) ?? '';
   assert.match(session, /HttpOnly; Secure; SameSite=Lax$/);
   const form = provider.tokenRequests[0]?.form ?? {};
@@ -261,7 +261,7 @@ test('localhost without Secure uses cookie names without the __Host- prefix', as
   const handlers = createAuthHandlers({ server: exponentialServer(SITE), client: { ...CLIENT, redirectUri: 'http://localhost:3000/auth/callback' }, secrets: [SECRET], secure: false, fetch: provider.fetch });
   const login = await handlers.login(new Request('http://localhost:3000/auth/login'));
   const [cookie] = cookiesOf(login);
-  assert.match(cookie ?? '', /^exp-auth-tx=v1\..*; HttpOnly; SameSite=Lax$/);
+  assert.match(cookie ?? '', /^exp-auth-tx-[A-Za-z0-9_-]{16}=v1\..*; HttpOnly; SameSite=Lax$/);
 });
 
 test('withSession makes a signed-in response private and drops CDN tags', async () => {

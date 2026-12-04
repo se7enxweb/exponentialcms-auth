@@ -41,8 +41,14 @@ code (`[OtherSignInPaths] Guard[]=rest`), but this package does not use that pat
 
    Keep `AllowCredentials=disabled`: the app sends a bearer token, never the site's cookie.
 4. **Lifetimes**: `TokenTTL` (access token, 1 hour) and `RefreshTokenTTL` (30 days, counted from the last refresh).
-   Set `sessionMaxAgeSeconds` of the BFF to no more than `RefreshTokenTTL`.
-5. **Two-step sign-in** is set up on the site as `doc/eng-us/guides/two-factor-login.md` explains. Nothing changes in
+   Set `sessionMaxAgeSeconds` of the BFF to no more than `RefreshTokenTTL`. Because the kernel's refresh tokens slide
+   without an end, the BFF also ends every session `absoluteMaxAgeSeconds` after the sign-in (30 days by default),
+   however often it was refreshed.
+5. **What logout cannot do yet**: the kernel has no revocation endpoint and no refresh reuse detection. Logout clears
+   the app's tokens and cookie, but a refresh token copied by an attacker keeps working for `RefreshTokenTTL`, sliding
+   with every refresh. Keep `RefreshTokenTTL` short where that matters, and disable the user or remove the client's
+   authorization in *oAuth admin* to end every grant at once.
+6. **Two-step sign-in** is set up on the site as `doc/eng-us/guides/two-factor-login.md` explains. Nothing changes in
    the app: an enforced user simply sees the code page during the sign-in.
 
 ## 3. The endpoints
@@ -138,14 +144,15 @@ export const auth = createAuthHandlers({
 | `/auth/login?returnTo=/path&provider=google` | GET | Sets the sealed transaction cookie and redirects to the site |
 | `/auth/callback` | GET | Checks the state, exchanges the code (secret + PKCE), sets the session cookie, redirects to the return path |
 | `/auth/logout` | POST, same origin | Revokes where possible, clears the cookie, redirects (to the site's logout with `siteLogout`) |
-| `/auth/refresh` | POST, same origin | Refreshes now: 204, or 401 when the session is gone |
+| `/auth/refresh` | POST, same origin | Refreshes now: 204; 401 when the grant is gone; 502 when the site failed (the session is kept) |
 | `/auth/session` | GET | `{ "authenticated": true, "expiresAt": ... }`, never a token |
 
 In your pages, use `auth.clientAuth(request)`, which gives a strategy for `createClient` and the cookies to set. Use
 `auth.getSession(request)` when you need the tokens on the server. Pass the response through `withSession()`: a page
 rendered for a user becomes `private, no-store`, and its CDN tag headers are removed.
 
-**Secrets and rotation.** Each secret needs at least 32 characters (`openssl rand -base64 48`). To rotate:
+**Secrets and rotation.** Each secret must be a random value of at least 32 characters (`openssl rand -base64 48`),
+never a password or a phrase: the key is derived with HKDF, which does not slow down guessing. To rotate:
 
 1. Put the new secret first and keep the old one second. Cookies sealed with the old secret still open, and they are
    re-sealed with the new one on the next response.
@@ -153,10 +160,24 @@ rendered for a user becomes `private, no-store`, and its CDN tag headers are rem
 
 Removing a secret signs out everyone whose cookie still uses it.
 
-**Several instances.** Refreshes are single-flight within one process. When two instances refresh the same session
-at the same moment, the kernel's rotation lets only one of them succeed. The other answers `invalid_grant`, and that
-request signs the user out. Route a user's requests to one instance (sticky sessions), or let the browser call
-`/auth/refresh` before expiry.
+**Refreshes and several instances.** The kernel rotates the refresh token on every refresh, so only one refresh
+per grant may reach it. Within one process the default `memoryRefreshCoordinator()` runs one refresh per grant and
+hands its result to parallel requests and to requests that arrive within 30 seconds with the old cookie. That is
+one refresh per grant **per process**, not across processes. With several instances, either:
+
+- route each user to one instance (sticky sessions), or
+- pass `refreshCoordinator` with a shared implementation: a lock per key and a short result cache in Redis or the
+  like. The key is a SHA-256 of the refresh token, never the token. The cached result holds tokens, so store it
+  encrypted.
+
+Without either, two instances can refresh the same session at once. The second then gets the kernel's dead-token
+answer, and that request signs the user out.
+
+**Parallel sign-ins.** Each sign-in has its own transaction cookie (`__Host-exp-auth-tx-<hash of the state>`), so
+sign-ins started in two tabs both complete. After `maxPendingSignIns` (5), a new sign-in clears the others.
+
+**Cross-origin POSTs.** Logout and refresh accept `Sec-Fetch-Site: same-origin`. A `same-site` or `cross-site`
+request is accepted only with an `Origin` from `allowedOrigins`. Without Fetch Metadata headers, the `Origin` decides.
 
 ### Framework notes
 
@@ -220,6 +241,7 @@ Once the kernel issues `id_token`s, the validated claims also say *how* the user
 ```ts
 import { detectKernelPieces, exponentialServer, KernelPieceMissingError } from '@exponentialcms/auth';
 
+// a site that cannot be reached answers the empty set too, like 6.0.15: detection only guards features
 const { pieces } = await detectKernelPieces('https://www.example.com');
 const server = exponentialServer('https://www.example.com', { pieces }); // or declare them by hand
 try {
@@ -238,7 +260,8 @@ try {
 | `error=access_denied` without a consent page | The user lacks the policy `oauth/authorize` for this siteaccess. |
 | `state_mismatch` on the callback | The sign-in was started in another browser or tab, took more than ten minutes, or the callback was opened twice. With the BFF: the transaction cookie was blocked, for example because the callback host is not the app's host. |
 | `OAuthError invalid_client` | Wrong or missing secret (BFF), or the client was removed. |
-| `OAuthError invalid_grant` on refresh | The refresh token expired (`RefreshTokenTTL`), was already used (rotation), or the user was disabled or locked. The user signs in again. |
+| `OAuthError invalid_grant` on refresh | The refresh token expired (`RefreshTokenTTL`), was already used (rotation), or the user was disabled or locked. Exponential 6.0.15 answers a refresh token it no longer has with HTTP 400 and the text `Specified refresh-token does not exist.`; the package reads that as `invalid_grant`. The user signs in again. |
+| `/auth/refresh` answers 502 | The site failed (HTTP 5xx, a proxy page, a network error). The session is kept; try again. |
 | The browser app gets a CORS error at the token endpoint | `rest.ini [CorsSettings]` is off or lacks the app's origin. |
 | `KernelPieceMissingError` | The feature needs a kernel piece the site lacks. Its message names the piece and the proposed endpoint. |
 | Two-step sign-in is not asked | The login handler `sevenxUser2fa` must come before `standard` (`site.ini [UserSettings] LoginHandler[]`). |

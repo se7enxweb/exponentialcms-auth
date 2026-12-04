@@ -139,6 +139,11 @@ export interface JwksCacheOptions {
   cooldownMs?: number;
   /** Keys are refetched after this time anyway (default 1 hour). */
   maxAgeMs?: number;
+  /**
+   * When a refetch fails, keys older than maxAgeMs are still used for this long (default 24 hours), so a provider's
+   * short outage does not stop sign-ins; after that the keys count as unknown.
+   */
+  staleMaxAgeMs?: number;
   now?: () => number;
 }
 
@@ -158,11 +163,16 @@ export function createJwksCache(jwksUri: string, options: JwksCacheOptions = {})
   const now = options.now ?? Date.now;
   const cooldown = options.cooldownMs ?? 30_000;
   const maxAge = options.maxAgeMs ?? 3_600_000;
+  const staleMaxAge = options.staleMaxAgeMs ?? 86_400_000;
   let keys: Jwk[] | undefined;
   let fetchedAt = -Infinity;
+  // every attempt counts for the cooldown, failed ones too: a provider that is down is not asked on every token
+  let attemptedAt = -Infinity;
+  let lastError: unknown;
   let inflight: Promise<Jwk[]> | undefined;
   const load = (): Promise<Jwk[]> => {
     if (inflight) return inflight;
+    attemptedAt = now();
     inflight = (async () => {
       const fetcher = options.fetch ?? globalThis.fetch;
       let response: Response;
@@ -177,20 +187,40 @@ export function createJwksCache(jwksUri: string, options: JwksCacheOptions = {})
       if (!Array.isArray(list)) throw new AuthError('invalid_response', 'The JWKS has no keys');
       keys = list.filter((k): k is Jwk => typeof k === 'object' && k !== null && typeof (k as Jwk).kty === 'string');
       fetchedAt = now();
+      lastError = undefined;
       return keys;
     })();
     const done = (): void => {
       inflight = undefined;
     };
-    inflight.then(done, done);
+    inflight.then(done, (error: unknown) => {
+      lastError = error;
+      done();
+    });
     return inflight;
   };
+  const mayFetch = (): boolean => inflight !== undefined || now() - attemptedAt >= cooldown;
   return {
     async getKey(kid, alg) {
-      if (!keys || now() - fetchedAt > maxAge) await load();
-      let key = pick(keys ?? [], kid, alg);
-      if (!key && now() - fetchedAt >= cooldown) {
+      if (!keys) {
+        if (!mayFetch()) throw lastError instanceof AuthError ? lastError : new AuthError('network', 'The JWKS is not available');
         await load();
+      } else if (now() - fetchedAt > maxAge && mayFetch()) {
+        try {
+          await load();
+        } catch (error) {
+          // stale keys stay usable for a bounded time
+          if (now() - fetchedAt > maxAge + staleMaxAge) throw error;
+        }
+      }
+      if (keys && now() - fetchedAt > maxAge + staleMaxAge) throw fail('The keys of the issuer are too old and cannot be refreshed');
+      let key = pick(keys ?? [], kid, alg);
+      if (!key && mayFetch()) {
+        try {
+          await load();
+        } catch {
+          // a failed refetch for an unknown kid: the token cannot be checked
+        }
         key = pick(keys ?? [], kid, alg);
       }
       if (!key) throw fail('No key of the issuer fits the id_token');
@@ -338,7 +368,8 @@ export async function discover(issuer: string, options: DiscoverOptions = {}): P
   if (!response.ok) throw new AuthError('discovery_invalid', `The discovery document answered HTTP ${response.status}`);
   const body: unknown = await response.json().catch(() => undefined);
   if (!isMetadata(body)) throw new AuthError('discovery_invalid', 'The discovery document lacks issuer, authorization_endpoint or token_endpoint');
-  if (body.issuer.replace(/\/+$/, '') !== base) throw new AuthError('discovery_invalid', 'The discovery document names another issuer');
+  // exactly the issuer asked for (OpenID Connect Discovery section 4.3): no normalizing of slashes or case
+  if (body.issuer !== issuer) throw new AuthError('discovery_invalid', 'The discovery document names another issuer');
   return serverFromMetadata(body, 'oidc');
 }
 

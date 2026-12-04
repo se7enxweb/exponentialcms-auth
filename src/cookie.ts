@@ -4,12 +4,16 @@
  * with the first secret, open with any).
  */
 
-import { base64UrlDecode, base64UrlEncode, sha256, utf8, webCrypto } from './crypto.js';
+import { base64UrlDecode, base64UrlEncode, utf8, webCrypto } from './crypto.js';
 import { AuthError } from './errors.js';
 
 /** Options of {@link createCookieSealer}. */
 export interface CookieSealerOptions {
-  /** The current secret first, then older ones still accepted. Each at least 32 characters (e.g. `openssl rand -base64 48`). */
+  /**
+   * The current secret first, then older ones still accepted. Each a random value of at least 32 characters
+   * (`openssl rand -base64 48`), never a password or a phrase: HKDF does not slow down guessing, so a secret must
+   * be unguessable by itself.
+   */
   secrets: readonly string[];
   now?: () => number;
 }
@@ -55,7 +59,7 @@ export function createCookieSealer(options: CookieSealerOptions): CookieSealer {
   let keys: Promise<Key[]> | undefined;
   const derive = async (secret: string): Promise<Key> => {
     const subtle = webCrypto().subtle;
-    const base = await subtle.importKey('raw', utf8(secret), 'HKDF', false, ['deriveKey']);
+    const base = await subtle.importKey('raw', utf8(secret), 'HKDF', false, ['deriveKey', 'deriveBits']);
     const key = await subtle.deriveKey(
       { name: 'HKDF', hash: 'SHA-256', salt: utf8('@exponentialcms/auth cookie'), info: utf8('v1') },
       base,
@@ -63,7 +67,10 @@ export function createCookieSealer(options: CookieSealerOptions): CookieSealer {
       false,
       ['encrypt', 'decrypt'],
     );
-    const id = base64UrlEncode((await sha256(`@exponentialcms/auth kid ${secret}`)).slice(0, 6));
+    // the key id names the secret in the cookie: derived with HKDF as well (info "kid"), so it reveals nothing that
+    // helps guessing a weak secret faster than the key itself would
+    const idBits = await subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: utf8('@exponentialcms/auth cookie'), info: utf8('kid') }, base, 48);
+    const id = base64UrlEncode(new Uint8Array(idBits));
     return { id, key };
   };
   const allKeys = (): Promise<Key[]> => (keys ??= Promise.all(options.secrets.map(derive)));

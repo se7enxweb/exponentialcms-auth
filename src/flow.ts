@@ -33,6 +33,8 @@ export interface AuthTransaction {
   returnTo: string;
   /** Milliseconds since the epoch. */
   createdAt: number;
+  /** The scope asked for; with `openid` the callback requires a valid id_token. */
+  scope?: string;
 }
 
 /** Options of {@link createAuthorizationRequest}. */
@@ -59,7 +61,7 @@ export interface AuthorizationRequest {
   transaction: AuthTransaction;
 }
 
-const RESERVED = new Set(['response_type', 'client_id', 'redirect_uri', 'state', 'nonce', 'code_challenge', 'code_challenge_method', 'scope', 'prompt', 'idp_hint']);
+const RESERVED = new Set(['response_type', 'response_mode', 'client_id', 'redirect_uri', 'state', 'nonce', 'code_challenge', 'code_challenge_method', 'scope', 'prompt', 'idp_hint']);
 const PROVIDER = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** How long a transaction may wait for its callback by default: ten minutes. */
@@ -140,6 +142,7 @@ export async function createAuthorizationRequest(
     returnTo: safeReturnPath(options.returnTo),
     createdAt: now(),
   };
+  if (scopes.length > 0) transaction.scope = scopes.join(' ');
   const wantsNonce = !exponential || server.pieces.has('nonce') || scopes.includes('openid');
   if (wantsNonce) transaction.nonce = randomString(32);
 
@@ -222,7 +225,12 @@ export interface CallbackParams {
  * ```
  */
 export function parseCallback(callbackUrl: string | URL, expectedState: string, server?: Pick<AuthorizationServer, 'issuer'>): CallbackParams {
-  const url = new URL(String(callbackUrl));
+  let url: URL;
+  try {
+    url = new URL(String(callbackUrl));
+  } catch {
+    throw new AuthError('invalid_response', 'The callback address is not an absolute URL');
+  }
   const params = url.searchParams;
   const state = params.get('state');
   if (state === null || state === '') throw new AuthError('missing_state', 'The callback has no state');
@@ -348,20 +356,33 @@ export async function readTokenResponse(response: Response, now: () => number = 
 
 function errorFromBody(text: string, status: number, secrets: readonly (string | undefined)[]): OAuthError {
   const trimmed = text.trim();
-  try {
-    const body: unknown = JSON.parse(trimmed);
-    if (typeof body === 'object' && body !== null && typeof (body as Record<string, unknown>)['error'] === 'string') {
-      const b = body as Record<string, unknown>;
-      const description = typeof b['error_description'] === 'string' ? scrub(b['error_description'], secrets) : undefined;
-      return new OAuthError(String(b['error']).slice(0, 64), description, status);
+  if (trimmed.startsWith('{')) {
+    try {
+      const body: unknown = JSON.parse(trimmed);
+      if (typeof body === 'object' && body !== null && typeof (body as Record<string, unknown>)['error'] === 'string') {
+        const b = body as Record<string, unknown>;
+        const description = typeof b['error_description'] === 'string' ? scrub(b['error_description'], secrets) : undefined;
+        return new OAuthError(String(b['error']).slice(0, 64), description, status);
+      }
+    } catch {
+      // not JSON after all: read as text below
     }
-  } catch {
-    // plain text, as Exponential 6.0.15 answers
+    // JSON without an error member is no OAuth answer
+    return new OAuthError(status >= 500 ? 'server_error' : 'invalid_response', `HTTP ${status}`, status, { transient: true });
   }
+  // an HTML page (a proxy, a maintenance page, a firewall) is no OAuth answer: it says nothing about the grant
+  if (trimmed.startsWith('<')) {
+    return new OAuthError(status >= 500 ? 'server_error' : 'invalid_response', `HTTP ${status} (not an OAuth answer)`, status, { transient: true });
+  }
+  // plain text, as Exponential 6.0.15 answers: "invalid_grant: ..." or a sentence such as
+  // "Specified refresh-token does not exist." (400) or "Missing grant_type, client_id parameters." (400)
   const match = /^([a-z_]{3,64})(?::\s*([\s\S]*))?$/.exec(trimmed);
   if (match?.[1]) return new OAuthError(match[1], match[2] ? scrub(match[2], secrets) : undefined, status);
-  const fallback = status === 401 ? 'invalid_client' : status >= 500 ? 'server_error' : 'invalid_request';
-  return new OAuthError(fallback, trimmed ? scrub(trimmed, secrets) : `HTTP ${status}`, status);
+  if (status >= 500) return new OAuthError('server_error', trimmed ? scrub(trimmed, secrets) : `HTTP ${status}`, status);
+  if (status === 400 || status === 401) {
+    return new OAuthError(status === 401 ? 'invalid_client' : 'invalid_request', trimmed ? scrub(trimmed, secrets) : `HTTP ${status}`, status);
+  }
+  return new OAuthError('invalid_response', trimmed ? scrub(trimmed, secrets) : `HTTP ${status}`, status, { transient: true });
 }
 
 /**
@@ -393,7 +414,16 @@ export async function exchangeCode(
   addClient(body, client);
   const secrets = [input.code, input.transaction.codeVerifier, client.clientSecret];
   const response = await postForm(server.tokenEndpoint, body, options, secrets);
-  return readTokenResponse(response, options.now, secrets);
+  try {
+    return await readTokenResponse(response, options.now, secrets);
+  } catch (error) {
+    // Exponential 6.0.15 answers an unknown code with 401 {"error":"invalid_token"} and an expired one with 401
+    // {"error":"expired_token"} (kernel piece grantErrors): for the code grant both mean invalid_grant
+    if (error instanceof OAuthError && !error.transient && (error.error === 'invalid_token' || error.error === 'expired_token')) {
+      throw new OAuthError('invalid_grant', error.description, error.status);
+    }
+    throw error;
+  }
 }
 
 /**
@@ -419,7 +449,19 @@ export async function refreshTokens(server: AuthorizationServer, client: ClientC
   addClient(body, client);
   const secrets = [refreshToken, client.clientSecret];
   const response = await postForm(server.tokenEndpoint, body, options, secrets);
-  const tokens = await readTokenResponse(response, options.now, secrets);
+  let tokens: TokenSet;
+  try {
+    tokens = await readTokenResponse(response, options.now, secrets);
+  } catch (error) {
+    // Exponential 6.0.15 answers a refresh token it no longer has (rotated, expired, deleted) with HTTP 400 and the
+    // plain text "Specified refresh-token does not exist." (ezpOauthUtility::doRefreshToken; kernel piece
+    // grantErrors). The parameters are always complete here, so a 400 invalid_request on this grant means the
+    // grant is gone: invalid_grant.
+    if (error instanceof OAuthError && !error.transient && error.status === 400 && error.error === 'invalid_request') {
+      throw new OAuthError('invalid_grant', error.description, error.status);
+    }
+    throw error;
+  }
   if (!tokens.refreshToken) tokens.refreshToken = refreshToken;
   return tokens;
 }

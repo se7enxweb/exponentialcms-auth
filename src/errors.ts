@@ -59,14 +59,43 @@ export class OAuthError extends Error {
   readonly error: string;
   readonly description: string | undefined;
   readonly status: number | undefined;
+  /**
+   * The failure may go away by itself (`server_error`, `temporarily_unavailable`, HTTP 5xx, or an answer that is
+   * not an OAuth answer at all, such as a proxy's HTML page): keep the tokens and try again later.
+   */
+  readonly transient: boolean;
 
-  constructor(error: string, description?: string, status?: number) {
+  constructor(error: string, description?: string, status?: number, options: { transient?: boolean } = {}) {
     super(description ? `${error}: ${description}` : error);
     this.name = 'OAuthError';
     this.error = error;
     this.description = description;
     this.status = status;
+    this.transient =
+      options.transient ?? (error === 'server_error' || error === 'temporarily_unavailable' || (status !== undefined && status >= 500));
   }
+}
+
+const REFUSALS = new Set(['invalid_grant', 'invalid_client', 'unauthorized_client']);
+
+/**
+ * Whether an error means the server refused the grant for good (`invalid_grant`, `invalid_client`,
+ * `unauthorized_client`, and not transient): only then are tokens or a session thrown away. Network errors, HTTP
+ * 5xx, `server_error`, `temporarily_unavailable` and answers that are no OAuth answers keep them.
+ *
+ * @example
+ * ```ts
+ * import { isGrantRefused } from '@exponentialcms/auth';
+ *
+ * try { await manager.refresh(); }
+ * catch (error) { if (isGrantRefused(error)) showSignIn(); else retryLater(); }
+ * declare const manager: { refresh(): Promise<unknown> };
+ * declare function showSignIn(): void;
+ * declare function retryLater(): void;
+ * ```
+ */
+export function isGrantRefused(error: unknown): boolean {
+  return error instanceof OAuthError && !error.transient && REFUSALS.has(error.error);
 }
 
 /** Removes anything that looks like a credential from a text before it goes into an error message. */

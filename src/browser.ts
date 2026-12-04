@@ -45,6 +45,11 @@ export interface StorageLike {
   key(index: number): string | null;
 }
 
+/** The part of the Web Locks API (`navigator.locks`) used to refresh one tab at a time. */
+export interface LockManagerLike {
+  request<T>(name: string, callback: () => Promise<T>): Promise<T>;
+}
+
 /** Where tokens are kept in the browser. */
 export type BrowserTokenStorage = 'memory' | 'session' | 'local' | TokenStorage;
 
@@ -63,7 +68,9 @@ export interface BrowserAuthOptions {
   allowPersistentStorage?: boolean;
   /** The key prefix in Web Storage (default `exp-auth`). */
   storageKey?: string;
-  /** Warnings about the storage choice (default console.warn). */
+  /** The Web Locks API (default `navigator.locks` where the browser has it). */
+  locks?: LockManagerLike;
+  /** Warnings about the storage choice, given each time an auth is created with session or local storage (default console.warn). */
   onWarning?: (message: string) => void;
   /** Called after sign-in, refresh, sign-out and a refused refresh. */
   onChange?: (tokens: TokenSet | undefined, reason: TokenChangeReason) => void;
@@ -196,8 +203,24 @@ export function createBrowserAuth(options: BrowserAuthOptions): BrowserAuth {
   }
 
   const requestOptions = (): { fetch?: FetchLike; now: () => number } => (options.fetch ? { fetch: options.fetch, now } : { now });
+  const locks = options.locks ?? (globalThis as { navigator?: { locks?: LockManagerLike } }).navigator?.locks;
+  // Tabs sharing session or local storage refresh one at a time (Web Locks): the kernel rotates the refresh token,
+  // so a second tab must not send the one the first has just used. Inside the lock the storage is read again; when
+  // another tab refreshed meanwhile, its tokens are taken instead of refreshing.
+  const refresh = async (refreshToken: string): Promise<TokenSet> => {
+    const run = async (): Promise<TokenSet> => {
+      const stored = await tokenStorage.get();
+      if (stored?.refreshToken && stored.refreshToken !== refreshToken) return stored;
+      const next = await refreshTokens(server, client, refreshToken, requestOptions());
+      // stored while the lock is held, so the next tab in line sees the new refresh token
+      if (choice !== 'memory') await tokenStorage.set(next);
+      return next;
+    };
+    if (!locks || choice === 'memory') return run();
+    return locks.request(`${prefix}:refresh`, run);
+  };
   const managerOptions: Parameters<typeof createTokenManager>[0] = {
-    refresh: (refreshToken) => refreshTokens(server, client, refreshToken, requestOptions()),
+    refresh,
     storage: tokenStorage,
     now,
   };
@@ -205,10 +228,10 @@ export function createBrowserAuth(options: BrowserAuthOptions): BrowserAuth {
   if (options.onChange) managerOptions.onChange = options.onChange;
   const manager = createTokenManager(managerOptions);
 
-  const validator =
-    server.kind === 'oidc' || (server.pieces.has('idToken') && server.pieces.has('jwks'))
-      ? idTokenValidator(server, client, options.fetch ? { fetch: options.fetch, now } : { now })
-      : undefined;
+  // created on first use: an OAuth-only provider without jwks_uri works as long as no id_token is involved
+  let validator: ((idToken: string, nonce: string | undefined) => Promise<IdTokenClaims>) | undefined;
+  const getValidator = (): ((idToken: string, nonce: string | undefined) => Promise<IdTokenClaims>) =>
+    (validator ??= idTokenValidator(server, client, options.fetch ? { fetch: options.fetch, now } : { now }));
 
   const txStorage = (): StorageLike => {
     if (!win?.sessionStorage) throw new AuthError('invalid_config', 'sessionStorage is needed to keep the sign-in across the redirect');
@@ -291,10 +314,18 @@ export function createBrowserAuth(options: BrowserAuthOptions): BrowserAuth {
         const { code } = parseCallback(callback, transaction.state, server);
         const tokens = await exchangeCode(server, client, { code, transaction }, requestOptions());
         const result: CallbackResult = { returnTo: safeReturnPath(transaction.returnTo), tokens };
-        if (tokens.idToken && validator) {
-          result.claims = await validator(tokens.idToken, transaction.nonce);
-        } else if (server.kind === 'oidc' && transaction.nonce && !tokens.idToken && (client.scope ?? '').split(/\s+/).includes('openid')) {
-          throw new AuthError('id_token_invalid', 'The provider sent no id_token for the scope openid');
+        const openid = (transaction.scope ?? '').split(/\s+/).includes('openid');
+        if (openid && !tokens.idToken) throw new AuthError('id_token_invalid', 'The server sent no id_token for the scope openid');
+        if (tokens.idToken) {
+          let validate: ((idToken: string, nonce: string | undefined) => Promise<IdTokenClaims>) | undefined;
+          try {
+            validate = getValidator();
+          } catch (error) {
+            if (openid) throw error;
+          }
+          if (validate) result.claims = await validate(tokens.idToken, transaction.nonce);
+          // not asked for and not verifiable: never kept
+          else delete tokens.idToken;
         }
         await manager.set(tokens);
         return result;
@@ -304,7 +335,10 @@ export function createBrowserAuth(options: BrowserAuthOptions): BrowserAuth {
     },
     getAccessToken: () => manager.getAccessToken(),
     async isAuthenticated() {
-      return (await manager.getTokens()) !== undefined;
+      const tokens = await manager.getTokens();
+      if (!tokens) return false;
+      // an expired access token without a refresh token cannot be used any more
+      return tokens.refreshToken !== undefined || tokens.expiresAt === undefined || tokens.expiresAt > now();
     },
     authStrategy: () => manager.authStrategy(),
     async logout(logoutOptions = {}) {

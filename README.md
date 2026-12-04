@@ -5,7 +5,8 @@
 Sign the users of an [Exponential](https://github.com/se7enxweb/exponential) site into your app. Or sign them in
 with any OpenID Connect provider. The SDK uses the authorization code flow with PKCE. The site's own web form handles
 login, **two-step sign-in**, passkeys, social login and consent. The SDK never sends a password or a one-time code
-over an API. It gets tokens back, refreshes them single-flight, and passes them to `@exponentialcms/client`.
+over an API. It gets tokens back, refreshes them one at a time (per manager, per browser with Web Locks, per BFF
+coordinator), and passes them to `@exponentialcms/client`.
 
 - `@exponentialcms/auth`: PKCE, authorization requests, callbacks, code exchange, refresh, a `TokenManager`, an
   auth strategy for the client, the site's account pages, `fetchCurrentUser`, and the guarded kernel pieces.
@@ -29,7 +30,7 @@ npm install @exponentialcms/auth @exponentialcms/client
 | Works today | Guarded (`KernelPieceMissingError`) until the kernel offers it |
 |---|---|
 | Authorization code + PKCE at `oauth/authorize`, with the login form, 2FA, passkeys and consent of the site | `id_token`, `nonce`, JWKS, discovery (`scope=openid`) |
-| `POST /api/auth/v1/oauth/token`: code and refresh grants, rotating refresh tokens, plain-text errors | Token revocation (logout clears local tokens; on the server they live until `TokenTTL`) |
+| `POST /api/auth/v1/oauth/token`: code and refresh grants, rotating refresh tokens, plain-text errors | Token revocation and refresh reuse detection (logout clears local tokens; on the server nothing is revoked) |
 | Social login through the site (`user2fa/oauth/<provider>`, back to `oauth/authorize`) | `prompt=login`, `prompt=none`, `prompt=create`, `idp_hint` |
 | Who is signed in: GraphQL `currentUser` | UserInfo endpoint, RP-initiated logout |
 | Links to register, reset the password, set up 2FA, passkeys, sessions | |
@@ -77,7 +78,7 @@ export const auth = createAuthHandlers({
     clientSecret: process.env.EXP_CLIENT_SECRET!,
     redirectUri: 'https://app.example.com/auth/callback',
   },
-  secrets: [process.env.AUTH_SECRET!], // at least 32 characters; put a new one in front to rotate
+  secrets: [process.env.AUTH_SECRET!], // random, at least 32 characters (openssl rand -base64 48); a new one goes in front
 });
 ```
 
@@ -117,10 +118,12 @@ Sign in with a link to `/auth/login?returnTo=/account`. Sign out with a form tha
 | `accountLinks(server)`, `socialLoginUrl(server, provider, returnTo)` | The site's own pages |
 | `fetchCurrentUser(client)` | GraphQL `currentUser` |
 | `detectKernelPieces(site)`, `KERNEL_PIECES`, `KernelPieceMissingError` | What the kernel offers, and the guard |
+| `isGrantRefused(error)` | Whether an error ends the grant (refusal) or is transient |
 | `createPkcePair`, `pkceChallenge`, `randomString`, `safeReturnPath`, `redactTokens` | Building blocks |
 | `./browser` `createBrowserAuth(options)` | `login`, `handleRedirectCallback`, `getAccessToken`, `authStrategy`, `logout` |
 | `./server` `createAuthHandlers(options)` | `login`, `callback`, `logout`, `refresh`, `session`, `handle`, `routes`, `getSession`, `clientAuth` |
 | `./server` `withSession`, `createCookieSealer`, `serializeCookie` | Response and cookie helpers |
+| `./server` `memoryRefreshCoordinator`, `RefreshCoordinator` | One refresh per grant; plug in a shared one for several instances |
 | `./oidc` `discover`, `createJwksCache`, `validateIdToken`, `idTokenValidator`, `fetchUserInfo`, `decodeJwt` | OpenID Connect |
 | `./sveltekit` `exponentialAuthHandle(handlers)` | The SvelteKit hook |
 
@@ -133,8 +136,9 @@ Sign in with a link to `/auth/login?returnTo=/account`. Sign out with a form tha
   `/\host` ends at `/`.
 - **No tokens in URLs or logs.** Code and state are removed from the address bar. Error messages and `onError` are
   scrubbed. `redactTokens` gives you a copy that is safe to log.
-- **Browser storage.** The default is memory. `session` storage warns you. `local` storage needs
-  `allowPersistentStorage: true` and warns you too. A client secret in browser code is refused.
+- **Browser storage.** The default is memory. Choosing `session` storage gives a warning each time the auth is
+  created. `local` storage needs `allowPersistentStorage: true` and gives a warning too. A client secret in browser
+  code is refused. Tabs that share storage refresh one at a time under a Web Lock.
 - **Cookies.** The session cookie uses AES-256-GCM, with the cookie name bound in. It is HttpOnly, Secure,
   SameSite=Lax and carries the `__Host-` prefix. Its expiry is sealed inside. Logout and refresh accept POST only, and
   only from the same origin.
@@ -142,8 +146,14 @@ Sign in with a link to `/auth/login?returnTo=/account`. Sign out with a form tha
 - **`id_token`s** are checked for signature (by `kid`, with an allow-list of algorithms; never `none` or HMAC),
   `iss`, `aud`, `azp`, `exp`, `iat`, `nbf`, `nonce` and optionally `auth_time`. The JWKS is refetched for an unknown
   `kid` at most once per cooldown.
-- **Logout on 6.0.15** clears the local tokens only. The kernel has no revocation endpoint yet, so an issued token
-  stays valid until `TokenTTL` (one hour by default).
+- **Logout on 6.0.15 revokes nothing.** It clears the local tokens or the cookie only. The kernel has no revocation
+  endpoint and no refresh reuse detection yet, so a **stolen refresh token keeps working for `RefreshTokenTTL`**
+  (30 days by default, sliding: every refresh starts it again), and a stolen access token until `TokenTTL` (one
+  hour). The BFF puts an absolute end on its own sessions (`absoluteMaxAgeSeconds`, 30 days by default), but cannot
+  end a token that was copied out of it. The kernel pieces `revocation` and `refreshReuseDetection` come first.
+- **Failures.** Only a refusal of the grant (`invalid_grant`, `invalid_client`, `unauthorized_client`, and the
+  kernel's `Specified refresh-token does not exist.`) ends a session. A network error, HTTP 5xx or a page that is not
+  an OAuth answer keeps it; `/auth/refresh` then answers 502.
 
 More in `docs/guide.md`. The design and threat model are in `docs/design.md`.
 
