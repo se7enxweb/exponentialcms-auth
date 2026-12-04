@@ -1,0 +1,38 @@
+name: Live integration
+
+# Runs the package's contract tests (or, where it has none, a smoke test of the built package with the client) against
+# a live Exponential 6 site every day. The site's address and an optional read-only key are repository secrets
+# (EXPONENTIAL_LIVE_URL, EXPONENTIAL_LIVE_KEY): reads only, never writes.
+
+on:
+  schedule:
+    - cron: '23 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    name: contract tests against a live Exponential 6
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Contract tests against the live site
+        env:
+          EXPONENTIAL_CONTRACT_URL: ${{ secrets.EXPONENTIAL_LIVE_URL }}
+          EXPONENTIAL_CONTRACT_KEY: ${{ secrets.EXPONENTIAL_LIVE_KEY }}
+        run: |
+          if [ -z "$EXPONENTIAL_CONTRACT_URL" ]; then echo "::error::the secret EXPONENTIAL_LIVE_URL is not set"; exit 1; fi
+          if [ "$(npm pkg get 'scripts.test:contract')" != '{}' ]; then
+            npm run test:contract
+          else
+            node scripts/live-smoke.mjs
+          fi

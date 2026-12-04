@@ -1,0 +1,19 @@
+name: Internal pins
+
+# Moves the @exponentialcms/* pins (github:se7enxweb/<repo>#<commit>) to the head of main every week and proposes the
+# change on a branch deps/exponentialcms-pins-<hash>: the shared workflow of se7enxweb/exponentialcms-ci.
+
+on:
+  schedule:
+    - cron: '34 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  actions: write
+
+jobs:
+  pins:
+    uses: se7enxweb/exponentialcms-ci/.github/workflows/pins.yml@main
