@@ -112,12 +112,12 @@
     "access": "public"
   },
   "devDependencies": {
-    "@eslint/js": "^10.0.1",
+    "@eslint/js": "10.0.1",
     "@exponentialcms/client": "github:se7enxweb/exponentialcms-client#4e4501f26194c7c532eab38eff6f9b0143deeaa6",
     "@exponentialcms/mock": "github:se7enxweb/exponentialcms-mock#a09546adddcbfe21f9d62216d8ce52c344960abb",
-    "@types/node": "^20.19.43",
-    "eslint": "^10.16.0",
-    "typescript": "^5.9.3",
-    "typescript-eslint": "^8.74.0"
+    "@types/node": "20.19.43",
+    "eslint": "10.16.0",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.74.0"
   }
 }
