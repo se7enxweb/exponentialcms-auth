@@ -30,7 +30,7 @@ jobs:
           EXPONENTIAL_CONTRACT_URL: ${{ secrets.EXPONENTIAL_LIVE_URL }}
           EXPONENTIAL_CONTRACT_KEY: ${{ secrets.EXPONENTIAL_LIVE_KEY }}
         run: |
-          if [ -z "$EXPONENTIAL_CONTRACT_URL" ]; then echo "::error::the secret EXPONENTIAL_LIVE_URL is not set"; exit 1; fi
+          if [ -z "$EXPONENTIAL_CONTRACT_URL" ]; then echo "::notice::the secret EXPONENTIAL_LIVE_URL is not set: the live tests are skipped"; exit 0; fi
           if [ "$(npm pkg get 'scripts.test:contract')" != '{}' ]; then
             npm run test:contract
           else
