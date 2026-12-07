@@ -1,6 +1,6 @@
 # @exponentialcms/auth: design
 
-Status: 1.0.0, not published yet. Written before the code (phase 1), updated where the build taught us something.
+Status: 1.0.0. Written before the code (phase 1), updated where the build taught us something.
 
 This package signs users of an Exponential site into applications built on the TypeScript SDK: browser single-page
 applications, native and desktop apps, and server-rendered frameworks (Next, Nuxt, SvelteKit, Astro, Remix ...). It
