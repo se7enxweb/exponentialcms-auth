@@ -159,9 +159,9 @@ More in `docs/guide.md`. The design and threat model are in `docs/design.md`.
 
 ## License
 
-You may choose the GNU General Public License v2.0 or later, the GNU Lesser General Public License v2.1 or later, or
-the MIT License (`GPL-2.0-or-later OR LGPL-2.1-or-later OR MIT`). See `LICENSE`. Copyright (C) Exponential Foundation
-and 7x.
+Available under the MIT License, the GNU Lesser General Public License v2.1 or later, or the GNU General Public
+License v2.0 or later, at your choice: `MIT OR LGPL-2.1-or-later OR GPL-2.0-or-later`.
 
-The peer package this one works with (`@exponentialcms/client`) comes under its own license, which applies to it as
-you install it.
+Copyright (c) 2026 7x (se7enx.com); Copyright (C) Exponential Foundation and 7x. See [LICENSING.md](LICENSING.md)
+and the license texts [LICENSE-MIT](LICENSE-MIT), [LICENSE-LGPL-2.1-or-later](LICENSE-LGPL-2.1-or-later) and
+[LICENSE-GPL-2.0-or-later](LICENSE-GPL-2.0-or-later).
