@@ -28,7 +28,23 @@ import { KernelPieceMissingError } from './kernel.js';
 import { createTokenManager, memoryStorage, type TokenChangeReason, type TokenManager, type TokenStorage } from './manager.js';
 import { idTokenValidator, type IdTokenClaims } from './oidc.js';
 
-/** The parts of `window` this module uses (pass a fake in tests). */
+/**
+ * The parts of `window` this module uses (pass a fake in tests).
+ *
+ * @example
+ * ```ts
+ * import { createBrowserAuth, type WindowLike } from '@exponentialcms/auth/browser';
+ *
+ * // a stand-in window for tests: navigation is recorded, not done
+ * const visited: string[] = [];
+ * const fakeWindow: WindowLike = {
+ *   location: { href: 'https://app.example.com/', assign: (url) => void visited.push(url) },
+ * };
+ * const auth = createBrowserAuth({ server, client, window: fakeWindow });
+ * declare const server: import('@exponentialcms/auth').AuthorizationServer;
+ * declare const client: import('@exponentialcms/auth').ClientConfig;
+ * ```
+ */
 export interface WindowLike {
   location: { href: string; assign(url: string): void };
   history?: { state: unknown; replaceState(data: unknown, unused: string, url?: string | URL | null): void };
@@ -36,7 +52,19 @@ export interface WindowLike {
   localStorage?: StorageLike;
 }
 
-/** The part of the Web Storage API this module uses. */
+/**
+ * The part of the Web Storage API this module uses.
+ *
+ * @example
+ * ```ts
+ * import { createBrowserAuth, type StorageLike } from '@exponentialcms/auth/browser';
+ *
+ * const store: StorageLike = window.sessionStorage;
+ * const auth = createBrowserAuth({ server, client, storage: 'session', window: { location, sessionStorage: store } });
+ * declare const server: import('@exponentialcms/auth').AuthorizationServer;
+ * declare const client: import('@exponentialcms/auth').ClientConfig;
+ * ```
+ */
 export interface StorageLike {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
@@ -45,15 +73,62 @@ export interface StorageLike {
   key(index: number): string | null;
 }
 
-/** The part of the Web Locks API (`navigator.locks`) used to refresh one tab at a time. */
+/**
+ * The part of the Web Locks API (`navigator.locks`) used to refresh one tab at a time.
+ *
+ * @example
+ * ```ts
+ * import { createBrowserAuth, type LockManagerLike } from '@exponentialcms/auth/browser';
+ *
+ * // one refresh at a time without the Web Locks API: a queue per lock name
+ * const queues = new Map<string, Promise<unknown>>();
+ * const locks: LockManagerLike = {
+ *   request(name, callback) {
+ *     const run = (queues.get(name) ?? Promise.resolve()).then(callback, callback);
+ *     queues.set(name, run.catch(() => undefined));
+ *     return run;
+ *   },
+ * };
+ * const auth = createBrowserAuth({ server, client, storage: 'session', locks });
+ * declare const server: import('@exponentialcms/auth').AuthorizationServer;
+ * declare const client: import('@exponentialcms/auth').ClientConfig;
+ * ```
+ */
 export interface LockManagerLike {
   request<T>(name: string, callback: () => Promise<T>): Promise<T>;
 }
 
-/** Where tokens are kept in the browser. */
+/**
+ * Where tokens are kept in the browser.
+ *
+ * @example
+ * ```ts
+ * import { createBrowserAuth, type BrowserTokenStorage } from '@exponentialcms/auth/browser';
+ *
+ * const storage: BrowserTokenStorage = 'session'; // survives a reload of the tab; 'memory' is the default
+ * const auth = createBrowserAuth({ server, client, storage });
+ * declare const server: import('@exponentialcms/auth').AuthorizationServer;
+ * declare const client: import('@exponentialcms/auth').ClientConfig;
+ * ```
+ */
 export type BrowserTokenStorage = 'memory' | 'session' | 'local' | TokenStorage;
 
-/** Options of {@link createBrowserAuth}. */
+/**
+ * Options of {@link createBrowserAuth}.
+ *
+ * @example
+ * ```ts
+ * import { exponentialServer } from '@exponentialcms/auth';
+ * import { createBrowserAuth, type BrowserAuthOptions } from '@exponentialcms/auth/browser';
+ *
+ * const options: BrowserAuthOptions = {
+ *   server: exponentialServer('https://www.example.com', { siteaccess: 'site' }),
+ *   client: { clientId: 'my-spa', redirectUri: 'https://app.example.com/callback' },
+ *   onChange: (tokens) => console.log(tokens ? 'signed in' : 'signed out'),
+ * };
+ * const auth = createBrowserAuth(options);
+ * ```
+ */
 export interface BrowserAuthOptions {
   server: AuthorizationServer;
   /** A public client: a clientSecret here is refused (it would be readable by anyone). */
@@ -83,10 +158,34 @@ export interface BrowserAuthOptions {
   now?: () => number;
 }
 
-/** Options of login(). */
+/**
+ * Options of login().
+ *
+ * @example
+ * ```ts
+ * import type { BrowserAuth, BrowserLoginOptions } from '@exponentialcms/auth/browser';
+ *
+ * const options: BrowserLoginOptions = { returnTo: '/account', provider: 'google' };
+ * await auth.login(options);
+ * declare const auth: BrowserAuth;
+ * ```
+ */
 export type BrowserLoginOptions = Pick<AuthorizationRequestOptions, 'returnTo' | 'scope' | 'prompt' | 'provider' | 'loginHint' | 'extraParams'>;
 
-/** The result of handleRedirectCallback(). */
+/**
+ * The result of handleRedirectCallback().
+ *
+ * @example
+ * ```ts
+ * import type { BrowserAuth, CallbackResult } from '@exponentialcms/auth/browser';
+ *
+ * if (auth.isCallback()) {
+ *   const result: CallbackResult = await auth.handleRedirectCallback();
+ *   history.replaceState(null, '', result.returnTo);
+ * }
+ * declare const auth: BrowserAuth;
+ * ```
+ */
 export interface CallbackResult {
   /** The application path to go to (already checked). */
   returnTo: string;
@@ -95,7 +194,18 @@ export interface CallbackResult {
   claims?: IdTokenClaims;
 }
 
-/** Options of logout(). */
+/**
+ * Options of logout().
+ *
+ * @example
+ * ```ts
+ * import type { BrowserAuth, BrowserLogoutOptions } from '@exponentialcms/auth/browser';
+ *
+ * const options: BrowserLogoutOptions = { revoke: 'if-supported', siteLogout: true };
+ * await auth.logout(options);
+ * declare const auth: BrowserAuth;
+ * ```
+ */
 export interface BrowserLogoutOptions {
   /**
    * `if-supported` (default): revoke the refresh token where the server offers revocation; `true`: require it (on
@@ -106,7 +216,19 @@ export interface BrowserLogoutOptions {
   siteLogout?: boolean;
 }
 
-/** Browser sign-in. */
+/**
+ * Browser sign-in.
+ *
+ * @example
+ * ```ts
+ * import type { BrowserAuth } from '@exponentialcms/auth/browser';
+ *
+ * async function authorization(auth: BrowserAuth): Promise<Record<string, string>> {
+ *   const token = await auth.getAccessToken();
+ *   return token ? { Authorization: `Bearer ${token}` } : {};
+ * }
+ * ```
+ */
 export interface BrowserAuth {
   /** Sends the browser to the site to sign in. */
   login(options?: BrowserLoginOptions): Promise<void>;

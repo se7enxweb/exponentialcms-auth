@@ -7,7 +7,20 @@
 import { base64UrlDecode, base64UrlEncode, utf8, webCrypto } from './crypto.js';
 import { AuthError } from './errors.js';
 
-/** Options of {@link createCookieSealer}. */
+/**
+ * Options of {@link createCookieSealer}.
+ *
+ * @example
+ * ```ts
+ * import { createCookieSealer, type CookieSealerOptions } from '@exponentialcms/auth/server';
+ *
+ * // rotation: the new secret in front seals; the old one still opens the cookies sealed with it
+ * const options: CookieSealerOptions = { secrets: [currentSecret, previousSecret] };
+ * const sealer = createCookieSealer(options);
+ * declare const currentSecret: string;
+ * declare const previousSecret: string;
+ * ```
+ */
 export interface CookieSealerOptions {
   /**
    * The current secret first, then older ones still accepted. Each a random value of at least 32 characters
@@ -18,7 +31,19 @@ export interface CookieSealerOptions {
   now?: () => number;
 }
 
-/** What {@link CookieSealer.open} returns. */
+/**
+ * What {@link CookieSealer.open} returns.
+ *
+ * @example
+ * ```ts
+ * import type { CookieSealer, OpenedCookie } from '@exponentialcms/auth/server';
+ *
+ * const opened: OpenedCookie<{ theme: string }> | undefined = await sealer.open<{ theme: string }>('__Host-prefs', cookieValue);
+ * if (opened?.rotated) console.log('sealed with an older secret: seal it again');
+ * declare const sealer: CookieSealer;
+ * declare const cookieValue: string | undefined;
+ * ```
+ */
 export interface OpenedCookie<T> {
   value: T;
   /** Sealed with an older secret: seal it again with the current one. */
@@ -27,7 +52,19 @@ export interface OpenedCookie<T> {
   expiresAt: number;
 }
 
-/** Seals and opens cookie values. */
+/**
+ * Seals and opens cookie values.
+ *
+ * @example
+ * ```ts
+ * import { createCookieSealer, serializeCookie, type CookieSealer } from '@exponentialcms/auth/server';
+ *
+ * const sealer: CookieSealer = createCookieSealer({ secrets: [secret] });
+ * const sealed = await sealer.seal('__Host-prefs', { theme: 'dark' }, 86_400);
+ * const header = serializeCookie('__Host-prefs', sealed, { maxAge: 86_400, secure: true, sameSite: 'Lax' });
+ * declare const secret: string; // from the server's environment, at least 32 random characters
+ * ```
+ */
 export interface CookieSealer {
   seal(name: string, value: unknown, maxAgeSeconds: number): Promise<string>;
   open<T>(name: string, sealed: string | undefined): Promise<OpenedCookie<T> | undefined>;
@@ -117,7 +154,17 @@ export function createCookieSealer(options: CookieSealerOptions): CookieSealer {
   };
 }
 
-/** Attributes of a Set-Cookie header. */
+/**
+ * Attributes of a Set-Cookie header.
+ *
+ * @example
+ * ```ts
+ * import { serializeCookie, type CookieAttributes } from '@exponentialcms/auth/server';
+ *
+ * const attributes: CookieAttributes = { maxAge: 0, secure: true, sameSite: 'Lax' };
+ * const clear = serializeCookie('__Host-prefs', '', attributes); // Max-Age=0 deletes the cookie
+ * ```
+ */
 export interface CookieAttributes {
   maxAge: number;
   secure: boolean;

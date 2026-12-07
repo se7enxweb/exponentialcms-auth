@@ -7,7 +7,16 @@
 
 import { fetchWithoutRedirect, type FetchLike } from './endpoints.js';
 
-/** The missing pieces, with the endpoint or signature proposed for each. */
+/**
+ * The missing pieces, with the endpoint or signature proposed for each.
+ *
+ * @example
+ * ```ts
+ * import { KERNEL_PIECES } from '@exponentialcms/auth';
+ *
+ * console.log(KERNEL_PIECES.revocation); // the endpoint proposed for token revocation (RFC 7009)
+ * ```
+ */
 export const KERNEL_PIECES = {
   // Priority: without these two a stolen refresh token keeps working for RefreshTokenTTL (sliding, 30 days by
   // default) and a logout revokes nothing on the server.
@@ -31,10 +40,29 @@ export const KERNEL_PIECES = {
   dynamicRegistration: 'POST /api/auth/v1/oauth/register (RFC 7591), behind a policy',
 } as const;
 
-/** The name of a missing kernel piece. */
+/**
+ * The name of a missing kernel piece.
+ *
+ * @example
+ * ```ts
+ * import type { KernelPieceName } from '@exponentialcms/auth';
+ *
+ * const firstNeeded: KernelPieceName[] = ['revocation', 'refreshReuseDetection'];
+ * ```
+ */
 export type KernelPieceName = keyof typeof KERNEL_PIECES;
 
-/** The pieces a site offers. */
+/**
+ * The pieces a site offers.
+ *
+ * @example
+ * ```ts
+ * import { detectKernelPieces, type KernelPieces } from '@exponentialcms/auth';
+ *
+ * const pieces: KernelPieces = (await detectKernelPieces('https://www.example.com')).pieces;
+ * if (pieces.has('revocation')) console.log('a sign-out revokes the refresh token');
+ * ```
+ */
 export type KernelPieces = ReadonlySet<KernelPieceName>;
 
 /**
@@ -78,7 +106,21 @@ export function requireKernelPiece(available: KernelPieces | undefined, pieces: 
   }
 }
 
-/** The fields of a discovery document this package reads (OpenID Connect Discovery 1.0, RFC 8414). */
+/**
+ * The fields of a discovery document this package reads (OpenID Connect Discovery 1.0, RFC 8414).
+ *
+ * @example
+ * ```ts
+ * import { serverFromMetadata, type ProviderMetadata } from '@exponentialcms/auth';
+ *
+ * const metadata: ProviderMetadata = {
+ *   issuer: 'https://id.example.com',
+ *   authorization_endpoint: 'https://id.example.com/authorize',
+ *   token_endpoint: 'https://id.example.com/token',
+ * };
+ * const server = serverFromMetadata(metadata);
+ * ```
+ */
 export interface ProviderMetadata {
   issuer: string;
   authorization_endpoint: string;
@@ -168,7 +210,17 @@ export async function detectKernelPieces(
   }
 }
 
-/** Whether a value has the required fields of a discovery document. */
+/**
+ * Whether a value has the required fields of a discovery document.
+ *
+ * @example
+ * ```ts
+ * import { isMetadata } from '@exponentialcms/auth';
+ *
+ * const body: unknown = await (await fetch('https://id.example.com/.well-known/openid-configuration')).json();
+ * if (isMetadata(body)) console.log(body.token_endpoint);
+ * ```
+ */
 export function isMetadata(value: unknown): value is ProviderMetadata {
   if (typeof value !== 'object' || value === null) return false;
   const v = value as Record<string, unknown>;

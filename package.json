@@ -101,7 +101,9 @@
     "test:contract": "node scripts/clean.mjs build-test && tsc -p tsconfig.test.json && node scripts/run-tests.mjs build-test/contract",
     "check:cjs": "node scripts/check-cjs.mjs",
     "prepare": "npm run build",
-    "prepack": "npm run build"
+    "prepack": "npm run build",
+    "docs:api": "node scripts/api-docs.mjs",
+    "docs:check": "node scripts/api-docs.mjs --check && node scripts/clean.mjs build-docs && node scripts/check-doc-blocks.mjs"
   },
   "peerDependencies": {
     "@exponentialcms/client": "^1.0.0"

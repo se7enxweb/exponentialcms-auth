@@ -10,7 +10,18 @@ import { AuthError, OAuthError, scrub } from './errors.js';
 import { KernelPieceMissingError, requireKernelPiece } from './kernel.js';
 import { createPkcePair } from './pkce.js';
 
-/** The tokens of a signed-in user. `expiresAt` is a time in milliseconds since the epoch. */
+/**
+ * The tokens of a signed-in user. `expiresAt` is a time in milliseconds since the epoch.
+ *
+ * @example
+ * ```ts
+ * import { redactTokens, type TokenSet } from '@exponentialcms/auth';
+ *
+ * function signedIn(tokens: TokenSet): void {
+ *   console.log('signed in', redactTokens(tokens)); // never log the tokens themselves
+ * }
+ * ```
+ */
 export interface TokenSet {
   accessToken: string;
   tokenType: 'Bearer';
@@ -23,7 +34,19 @@ export interface TokenSet {
   scope?: string;
 }
 
-/** What a sign-in keeps between the redirect to the server and the callback. Contains secrets: keep it private. */
+/**
+ * What a sign-in keeps between the redirect to the server and the callback. Contains secrets: keep it private.
+ *
+ * @example
+ * ```ts
+ * import { createAuthorizationRequest, type AuthTransaction } from '@exponentialcms/auth';
+ *
+ * const { url, transaction } = await createAuthorizationRequest(server, client);
+ * const kept: AuthTransaction = transaction; // keep it private (an encrypted cookie, sessionStorage) until the callback
+ * declare const server: import('@exponentialcms/auth').AuthorizationServer;
+ * declare const client: import('@exponentialcms/auth').ClientConfig;
+ * ```
+ */
 export interface AuthTransaction {
   state: string;
   codeVerifier: string;
@@ -37,7 +60,19 @@ export interface AuthTransaction {
   scope?: string;
 }
 
-/** Options of {@link createAuthorizationRequest}. */
+/**
+ * Options of {@link createAuthorizationRequest}.
+ *
+ * @example
+ * ```ts
+ * import { createAuthorizationRequest, type AuthorizationRequestOptions } from '@exponentialcms/auth';
+ *
+ * const options: AuthorizationRequestOptions = { returnTo: '/account', provider: 'google' };
+ * const { url } = await createAuthorizationRequest(server, client, options);
+ * declare const server: import('@exponentialcms/auth').AuthorizationServer;
+ * declare const client: import('@exponentialcms/auth').ClientConfig;
+ * ```
+ */
 export interface AuthorizationRequestOptions {
   /** Where the application goes after signing in (a path of the application; anything else gives `/`). */
   returnTo?: string;
@@ -55,7 +90,19 @@ export interface AuthorizationRequestOptions {
   now?: () => number;
 }
 
-/** The authorization request: the address to send the browser to, and the transaction to keep until the callback. */
+/**
+ * The authorization request: the address to send the browser to, and the transaction to keep until the callback.
+ *
+ * @example
+ * ```ts
+ * import { createAuthorizationRequest, type AuthorizationRequest } from '@exponentialcms/auth';
+ *
+ * const signIn: AuthorizationRequest = await createAuthorizationRequest(server, client, { returnTo: '/account' });
+ * location.assign(signIn.url);
+ * declare const server: import('@exponentialcms/auth').AuthorizationServer;
+ * declare const client: import('@exponentialcms/auth').ClientConfig;
+ * ```
+ */
 export interface AuthorizationRequest {
   url: string;
   transaction: AuthTransaction;
@@ -64,7 +111,18 @@ export interface AuthorizationRequest {
 const RESERVED = new Set(['response_type', 'response_mode', 'client_id', 'redirect_uri', 'state', 'nonce', 'code_challenge', 'code_challenge_method', 'scope', 'prompt', 'idp_hint']);
 const PROVIDER = /^[A-Za-z0-9_-]{1,64}$/;
 
-/** How long a transaction may wait for its callback by default: ten minutes. */
+/**
+ * How long a transaction may wait for its callback by default: ten minutes.
+ *
+ * @example
+ * ```ts
+ * import { TRANSACTION_MAX_AGE_MS, checkTransactionAge } from '@exponentialcms/auth';
+ *
+ * // throws AuthError 'transaction_expired' when the callback comes more than ten minutes after the redirect
+ * checkTransactionAge(transaction, Date.now(), TRANSACTION_MAX_AGE_MS);
+ * declare const transaction: import('@exponentialcms/auth').AuthTransaction;
+ * ```
+ */
 export const TRANSACTION_MAX_AGE_MS = 10 * 60 * 1000;
 
 /**
@@ -203,7 +261,17 @@ export function socialLoginUrl(server: AuthorizationServer, provider: string, re
   return `${prefix}/user2fa/oauth/${encodeURIComponent(provider)}?RedirectURI=${encodeURIComponent(target)}`;
 }
 
-/** The result of {@link parseCallback}. */
+/**
+ * The result of {@link parseCallback}.
+ *
+ * @example
+ * ```ts
+ * import { parseCallback, type CallbackParams } from '@exponentialcms/auth';
+ *
+ * const { code }: CallbackParams = parseCallback(location.href, transaction.state);
+ * declare const transaction: import('@exponentialcms/auth').AuthTransaction;
+ * ```
+ */
 export interface CallbackParams {
   code: string;
   state: string;
@@ -269,7 +337,20 @@ export function checkTransactionAge(transaction: Pick<AuthTransaction, 'createdA
   }
 }
 
-/** Options of the requests to the token endpoint. */
+/**
+ * Options of the requests to the token endpoint.
+ *
+ * @example
+ * ```ts
+ * import { refreshTokens, type TokenRequestOptions } from '@exponentialcms/auth';
+ *
+ * const options: TokenRequestOptions = { signal: AbortSignal.timeout(10_000) };
+ * const next = await refreshTokens(server, client, refreshToken, options);
+ * declare const server: import('@exponentialcms/auth').AuthorizationServer;
+ * declare const client: import('@exponentialcms/auth').ClientConfig;
+ * declare const refreshToken: string;
+ * ```
+ */
 export interface TokenRequestOptions {
   fetch?: FetchLike;
   now?: () => number;

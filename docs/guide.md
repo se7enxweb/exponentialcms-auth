@@ -79,6 +79,7 @@ const auth = createBrowserAuth({
   storage: 'memory', // the default
   onChange: (tokens, reason) => render(tokens !== undefined, reason),
 });
+declare function render(signedIn: boolean, reason: string): void;
 ```
 
 - `login({ returnTo, provider, scope, loginHint, extraParams })` stores the transaction in `sessionStorage` and
@@ -121,6 +122,10 @@ const manager = createTokenManager({
   storage: secureStoreAdapter,                      // Keychain / Keystore, see TokenStorage
 });
 manager.startAutoRefresh();
+
+declare function openSystemBrowser(url: string): Promise<void>;
+declare function waitForRedirect(): Promise<string>;
+declare const secureStoreAdapter: import('@exponentialcms/auth').TokenStorage;
 ```
 
 ## 6. Server-rendered apps (BFF)
@@ -130,13 +135,18 @@ import { createAuthHandlers } from '@exponentialcms/auth/server';
 
 export const auth = createAuthHandlers({
   server,
-  client: { clientId, clientSecret, redirectUri: 'https://app.example.com/auth/callback' },
-  secrets: [process.env.AUTH_SECRET!, process.env.AUTH_SECRET_PREVIOUS!].filter(Boolean),
+  client: {
+    clientId: process.env['EXP_CLIENT_ID'] ?? '',
+    clientSecret: process.env['EXP_CLIENT_SECRET'] ?? '',
+    redirectUri: 'https://app.example.com/auth/callback',
+  },
+  secrets: [process.env['AUTH_SECRET'] ?? '', process.env['AUTH_SECRET_PREVIOUS'] ?? ''].filter(Boolean),
   basePath: '/auth',
   siteLogout: false,
   errorPath: '/signin-failed',     // optional: failed sign-ins land here with ?auth_error=<code>
   onError: (error, step) => log.warn({ step, error: String(error) }),
 });
+declare const log: { warn(entry: object): void };
 ```
 
 | Route | Method | What it does |
@@ -209,7 +219,10 @@ import { discover } from '@exponentialcms/auth/oidc';
 import { createBrowserAuth } from '@exponentialcms/auth/browser';
 
 const google = await discover('https://accounts.google.com');
-const googleAuth = createBrowserAuth({ server: google, client: { clientId, redirectUri, scope: 'openid email profile' } });
+const googleAuth = createBrowserAuth({
+  server: google,
+  client: { clientId: 'my-google-client-id', redirectUri: 'https://app.example.com/callback', scope: 'openid email profile' },
+});
 // handleRedirectCallback() validates the id_token (signature, iss, aud, exp, nonce) and returns its claims
 ```
 

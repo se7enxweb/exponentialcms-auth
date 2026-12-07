@@ -6,7 +6,17 @@
 
 import { base64UrlEncode, randomString, sha256 } from './crypto.js';
 
-/** A PKCE verifier and its challenge. */
+/**
+ * A PKCE verifier and its challenge.
+ *
+ * @example
+ * ```ts
+ * import { createPkcePair, type PkcePair } from '@exponentialcms/auth';
+ *
+ * const pair: PkcePair = await createPkcePair();
+ * console.log(pair.method); // 'S256'
+ * ```
+ */
 export interface PkcePair {
   verifier: string;
   challenge: string;

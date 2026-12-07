@@ -2,7 +2,18 @@
  * Errors of the package. Messages never contain a token, a code, a verifier or a secret: they are safe to log.
  */
 
-/** Why the package refused a step of a sign-in. */
+/**
+ * Why the package refused a step of a sign-in.
+ *
+ * @example
+ * ```ts
+ * import { AuthError, type AuthErrorCode } from '@exponentialcms/auth';
+ *
+ * function reason(error: unknown): AuthErrorCode | undefined {
+ *   return error instanceof AuthError ? error.code : undefined;
+ * }
+ * ```
+ */
 export type AuthErrorCode =
   | 'state_mismatch'
   | 'missing_code'

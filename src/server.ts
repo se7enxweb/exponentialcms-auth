@@ -37,6 +37,20 @@ export type { CookieAttributes, CookieSealer, CookieSealerOptions, OpenedCookie 
  * The default ({@link memoryRefreshCoordinator}) does this within one process. With several server instances, give
  * all of them a shared implementation (a lock and a short result cache in Redis or the like: store the result
  * encrypted, it holds tokens), or route each user to one instance (sticky sessions).
+ *
+ * @example
+ * ```ts
+ * import type { TokenSet } from '@exponentialcms/auth';
+ * import { createAuthHandlers, type AuthHandlersOptions, type RefreshCoordinator } from '@exponentialcms/auth/server';
+ *
+ * // several server instances: one refresh per grant through a lock in a shared store
+ * const shared: RefreshCoordinator = {
+ *   run: (key, refresh) => store.withLock(`refresh:${key}`, refresh),
+ * };
+ * const auth = createAuthHandlers({ ...options, refreshCoordinator: shared });
+ * declare const store: { withLock(name: string, run: () => Promise<TokenSet>): Promise<TokenSet> };
+ * declare const options: AuthHandlersOptions;
+ * ```
  */
 export interface RefreshCoordinator {
   /**
@@ -78,7 +92,28 @@ export function memoryRefreshCoordinator(options: { resultTtlMs?: number; now?: 
   };
 }
 
-/** Options of {@link createAuthHandlers}. */
+/**
+ * Options of {@link createAuthHandlers}.
+ *
+ * @example
+ * ```ts
+ * import { exponentialServer } from '@exponentialcms/auth';
+ * import { createAuthHandlers, type AuthHandlersOptions } from '@exponentialcms/auth/server';
+ *
+ * const options: AuthHandlersOptions = {
+ *   server: exponentialServer('https://www.example.com', { siteaccess: 'site' }),
+ *   client: {
+ *     clientId: 'my-app',
+ *     clientSecret: process.env['EXP_CLIENT_SECRET'] ?? '',
+ *     redirectUri: 'https://app.example.com/auth/callback',
+ *   },
+ *   secrets: [process.env['AUTH_SECRET'] ?? ''],
+ *   errorPath: '/sign-in-failed',
+ *   onError: (error, step) => console.error(`auth step ${step} failed`, error),
+ * };
+ * export const auth = createAuthHandlers(options);
+ * ```
+ */
 export interface AuthHandlersOptions {
   server: AuthorizationServer;
   /** The server-side client: with its secret (confidential), registered with the callback address as end point. */
@@ -127,7 +162,19 @@ export interface AuthHandlersOptions {
   now?: () => number;
 }
 
-/** The session of a request. */
+/**
+ * The session of a request.
+ *
+ * @example
+ * ```ts
+ * import { withSession, type AuthHandlers, type ServerSession } from '@exponentialcms/auth/server';
+ *
+ * async function page(auth: AuthHandlers, request: Request): Promise<Response> {
+ *   const session: ServerSession = await auth.getSession(request);
+ *   return withSession(new Response(session.tokens ? 'Welcome back' : 'Hello'), session);
+ * }
+ * ```
+ */
 export interface ServerSession {
   /** The tokens (server-side only: never send them to the browser). Undefined when signed out. */
   tokens: TokenSet | undefined;
@@ -139,7 +186,19 @@ export interface ServerSession {
   setCookie: string[];
 }
 
-/** The handlers. */
+/**
+ * The handlers.
+ *
+ * @example
+ * ```ts
+ * import type { AuthHandlers } from '@exponentialcms/auth/server';
+ *
+ * // any server with Web Request and Response (Hono, Bun.serve, Deno.serve, a Worker ...)
+ * async function serve(auth: AuthHandlers, request: Request): Promise<Response> {
+ *   return (await auth.handle(request)) ?? new Response('the application');
+ * }
+ * ```
+ */
 export interface AuthHandlers {
   /** GET: starts a sign-in (`?returnTo=/path&provider=google`). */
   login(request: Request): Promise<Response>;
@@ -562,10 +621,11 @@ export function createAuthHandlers(options: AuthHandlersOptions): AuthHandlers {
  * ```ts
  * import { withSession } from '@exponentialcms/auth/server';
  *
- * const session = await auth.getSession(request);
- * return withSession(new Response(html, { headers: { 'Content-Type': 'text/html' } }), session);
+ * async function page(request: Request): Promise<Response> {
+ *   const session = await auth.getSession(request);
+ *   return withSession(new Response(html, { headers: { 'Content-Type': 'text/html' } }), session);
+ * }
  * declare const auth: import('@exponentialcms/auth/server').AuthHandlers;
- * declare const request: Request;
  * declare const html: string;
  * ```
  */

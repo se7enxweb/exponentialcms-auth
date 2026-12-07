@@ -99,6 +99,8 @@ export async function sha256(text: string): Promise<Uint8Array> {
  * import { timingSafeEqual } from '@exponentialcms/auth';
  *
  * timingSafeEqual(storedState, receivedState);
+ * declare const storedState: string;
+ * declare const receivedState: string;
  * ```
  */
 export function timingSafeEqual(a: string, b: string): boolean {

@@ -11,12 +11,34 @@ import { isMetadata, requireKernelPiece } from './kernel.js';
 
 export { serverFromMetadata };
 
-/** The signature algorithms this package verifies. */
+/**
+ * The signature algorithms this package verifies.
+ *
+ * @example
+ * ```ts
+ * import { validateIdToken, type JwsAlgorithm } from '@exponentialcms/auth/oidc';
+ *
+ * const algorithms: JwsAlgorithm[] = ['ES256']; // this provider signs with ES256 only
+ * const claims = await validateIdToken(idToken, { issuer: 'https://id.example.com', audience: 'my-app', keys, algorithms });
+ * declare const idToken: string;
+ * declare const keys: import('@exponentialcms/auth/oidc').KeySource;
+ * ```
+ */
 export type JwsAlgorithm = 'RS256' | 'PS256' | 'ES256';
 
 const SUPPORTED: readonly JwsAlgorithm[] = ['RS256', 'PS256', 'ES256'];
 
-/** A public key of a JWKS. */
+/**
+ * A public key of a JWKS.
+ *
+ * @example
+ * ```ts
+ * import { staticKeys, type Jwk } from '@exponentialcms/auth/oidc';
+ *
+ * const key: Jwk = { kty: 'EC', kid: 'k1', alg: 'ES256', crv: 'P-256', x: 'f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU', y: 'x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0' };
+ * const keys = staticKeys([key]);
+ * ```
+ */
 export interface Jwk {
   kty: string;
   kid?: string;
@@ -30,7 +52,18 @@ export interface Jwk {
   [extra: string]: unknown;
 }
 
-/** The claims of an id_token. */
+/**
+ * The claims of an id_token.
+ *
+ * @example
+ * ```ts
+ * import type { IdTokenClaims } from '@exponentialcms/auth/oidc';
+ *
+ * function usedSecondFactor(claims: IdTokenClaims): boolean {
+ *   return claims.amr?.includes('otp') ?? false;
+ * }
+ * ```
+ */
 export interface IdTokenClaims {
   iss: string;
   sub: string;
@@ -51,7 +84,18 @@ export interface IdTokenClaims {
   [claim: string]: unknown;
 }
 
-/** A decoded (not verified) JWT. */
+/**
+ * A decoded (not verified) JWT.
+ *
+ * @example
+ * ```ts
+ * import { decodeJwt, type DecodedJwt } from '@exponentialcms/auth/oidc';
+ *
+ * const { header }: DecodedJwt = decodeJwt(idToken); // not verified: for logging and key lookup only
+ * console.log(header.alg, header.kid);
+ * declare const idToken: string;
+ * ```
+ */
 export interface DecodedJwt {
   header: { alg?: string; kid?: string; typ?: string; crit?: unknown; [name: string]: unknown };
   payload: Record<string, unknown>;
@@ -94,7 +138,18 @@ export function decodeJwt(token: string): DecodedJwt {
   return { header: header as DecodedJwt['header'], payload: payload as Record<string, unknown>, signingInput: `${h}.${p}`, signature };
 }
 
-/** Gives the public key for a `kid` and algorithm. */
+/**
+ * Gives the public key for a `kid` and algorithm.
+ *
+ * @example
+ * ```ts
+ * import { createJwksCache, staticKeys, type KeySource } from '@exponentialcms/auth/oidc';
+ *
+ * const keys: KeySource = createJwksCache('https://id.example.com/.well-known/jwks.json');
+ * const pinned: KeySource = staticKeys([jwk]); // tests, or a provider whose keys you pin
+ * declare const jwk: import('@exponentialcms/auth/oidc').Jwk;
+ * ```
+ */
 export interface KeySource {
   getKey(kid: string | undefined, alg: JwsAlgorithm): Promise<Jwk>;
 }
@@ -132,7 +187,17 @@ export function staticKeys(keys: readonly Jwk[]): KeySource {
   };
 }
 
-/** Options of {@link createJwksCache}. */
+/**
+ * Options of {@link createJwksCache}.
+ *
+ * @example
+ * ```ts
+ * import { createJwksCache, type JwksCacheOptions } from '@exponentialcms/auth/oidc';
+ *
+ * const options: JwksCacheOptions = { cooldownMs: 60_000, maxAgeMs: 6 * 60 * 60 * 1000 };
+ * const keys = createJwksCache('https://id.example.com/.well-known/jwks.json', options);
+ * ```
+ */
 export interface JwksCacheOptions {
   fetch?: FetchLike;
   /** A refetch for an unknown kid happens at most once in this time (default 30 s): a flood of tokens with made-up kids cannot hammer the provider. */
@@ -253,7 +318,25 @@ async function verifySignature(alg: JwsAlgorithm, jwk: Jwk, signingInput: string
   }
 }
 
-/** Options of {@link validateIdToken}. */
+/**
+ * Options of {@link validateIdToken}.
+ *
+ * @example
+ * ```ts
+ * import { createJwksCache, validateIdToken, type ValidateIdTokenOptions } from '@exponentialcms/auth/oidc';
+ *
+ * const options: ValidateIdTokenOptions = {
+ *   issuer: 'https://id.example.com',
+ *   audience: 'my-app',
+ *   nonce, // the nonce of the sign-in transaction
+ *   keys: createJwksCache('https://id.example.com/.well-known/jwks.json'),
+ *   maxAgeSeconds: 300, // a sign-in at most five minutes old
+ * };
+ * const claims = await validateIdToken(idToken, options);
+ * declare const nonce: string;
+ * declare const idToken: string;
+ * ```
+ */
 export interface ValidateIdTokenOptions {
   /** The issuer, exactly as in the discovery document. */
   issuer: string;
@@ -334,7 +417,17 @@ export async function validateIdToken(idToken: string, options: ValidateIdTokenO
   return c as IdTokenClaims;
 }
 
-/** Options of {@link discover}. */
+/**
+ * Options of {@link discover}.
+ *
+ * @example
+ * ```ts
+ * import { discover, type DiscoverOptions } from '@exponentialcms/auth/oidc';
+ *
+ * const options: DiscoverOptions = { signal: AbortSignal.timeout(5_000) };
+ * const server = await discover('https://accounts.google.com', options);
+ * ```
+ */
 export interface DiscoverOptions {
   fetch?: FetchLike;
   signal?: AbortSignal;
@@ -382,7 +475,7 @@ export async function discover(issuer: string, options: DiscoverOptions = {}): P
  * import { discover, idTokenValidator } from '@exponentialcms/auth/oidc';
  *
  * const server = await discover('https://login.example.com');
- * const validate = idTokenValidator(server, { clientId: 'app', redirectUri: 'https://app.example.com/callback' });
+ * const validate = idTokenValidator(server, { clientId: 'app' });
  * const claims = await validate(tokens.idToken ?? '', transaction.nonce);
  * declare const tokens: { idToken?: string };
  * declare const transaction: { nonce?: string };

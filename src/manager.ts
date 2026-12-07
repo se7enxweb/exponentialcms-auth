@@ -10,16 +10,69 @@ import type { AuthStrategy } from '@exponentialcms/client';
 import { AuthError, isGrantRefused } from './errors.js';
 import { isExpiring, type TokenSet } from './flow.js';
 
-/** Where a TokenManager keeps the tokens (memory by default). Implement it with a secure store on native apps. */
+/**
+ * Where a TokenManager keeps the tokens (memory by default). Implement it with a secure store on native apps.
+ *
+ * @example
+ * ```ts
+ * import { createTokenManager, type TokenSet, type TokenStorage } from '@exponentialcms/auth';
+ *
+ * // a native app's secure store (Keychain, Keystore) behind three functions
+ * const secure: TokenStorage = {
+ *   get: async () => {
+ *     const raw = await secureStore.get('tokens');
+ *     return raw ? (JSON.parse(raw) as TokenSet) : undefined;
+ *   },
+ *   set: async (tokens) => {
+ *     if (tokens) await secureStore.set('tokens', JSON.stringify(tokens));
+ *     else await secureStore.remove('tokens');
+ *   },
+ * };
+ * const manager = createTokenManager({ refresh, storage: secure });
+ * declare const secureStore: { get(key: string): Promise<string | null>; set(key: string, value: string): Promise<void>; remove(key: string): Promise<void> };
+ * declare const refresh: (refreshToken: string) => Promise<TokenSet>;
+ * ```
+ */
 export interface TokenStorage {
   get(): TokenSet | undefined | Promise<TokenSet | undefined>;
   set(tokens: TokenSet | undefined): void | Promise<void>;
 }
 
-/** Why the tokens changed. */
+/**
+ * Why the tokens changed.
+ *
+ * @example
+ * ```ts
+ * import { createTokenManager, type TokenChangeReason } from '@exponentialcms/auth';
+ *
+ * const manager = createTokenManager({
+ *   refresh,
+ *   onChange: (_tokens, reason: TokenChangeReason) => {
+ *     if (reason === 'login_required') showSignIn();
+ *   },
+ * });
+ * declare const refresh: (refreshToken: string) => Promise<import('@exponentialcms/auth').TokenSet>;
+ * declare function showSignIn(): void;
+ * ```
+ */
 export type TokenChangeReason = 'set' | 'refresh' | 'clear' | 'login_required';
 
-/** Options of {@link createTokenManager}. */
+/**
+ * Options of {@link createTokenManager}.
+ *
+ * @example
+ * ```ts
+ * import { createTokenManager, refreshTokens, type TokenManagerOptions } from '@exponentialcms/auth';
+ *
+ * const options: TokenManagerOptions = {
+ *   refresh: (rt) => refreshTokens(server, client, rt),
+ *   skewSeconds: 120, // refresh two minutes before the access token expires
+ * };
+ * const manager = createTokenManager(options);
+ * declare const server: import('@exponentialcms/auth').AuthorizationServer;
+ * declare const client: import('@exponentialcms/auth').ClientConfig;
+ * ```
+ */
 export interface TokenManagerOptions {
   /** Gets new tokens with a refresh token (e.g. `(rt) => refreshTokens(server, client, rt)`). */
   refresh: (refreshToken: string) => Promise<TokenSet>;
@@ -35,7 +88,18 @@ export interface TokenManagerOptions {
   onChange?: (tokens: TokenSet | undefined, reason: TokenChangeReason) => void;
 }
 
-/** A token store in memory: the default, and the safest choice in a browser. */
+/**
+ * A token store in memory: the default, and the safest choice in a browser.
+ *
+ * @example
+ * ```ts
+ * import { createTokenManager, memoryStorage } from '@exponentialcms/auth';
+ *
+ * const manager = createTokenManager({ refresh, storage: memoryStorage(tokens) });
+ * declare const refresh: (refreshToken: string) => Promise<import('@exponentialcms/auth').TokenSet>;
+ * declare const tokens: import('@exponentialcms/auth').TokenSet;
+ * ```
+ */
 export function memoryStorage(initial?: TokenSet): TokenStorage {
   let value = initial;
   return {
@@ -48,6 +112,18 @@ export function memoryStorage(initial?: TokenSet): TokenStorage {
 
 /**
  * The tokens of one user, with single-flight refresh. Create it with {@link createTokenManager}.
+ *
+ * @example
+ * ```ts
+ * import { createTokenManager, refreshTokens, type TokenManager } from '@exponentialcms/auth';
+ *
+ * const manager: TokenManager = createTokenManager({ refresh: (rt) => refreshTokens(server, client, rt) });
+ * await manager.set(tokens);
+ * const accessToken = await manager.getAccessToken(); // refreshed first when it expires within a minute
+ * declare const server: import('@exponentialcms/auth').AuthorizationServer;
+ * declare const client: import('@exponentialcms/auth').ClientConfig;
+ * declare const tokens: import('@exponentialcms/auth').TokenSet;
+ * ```
  */
 export class TokenManager {
   private readonly options: TokenManagerOptions;

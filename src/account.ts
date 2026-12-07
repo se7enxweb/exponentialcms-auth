@@ -8,7 +8,17 @@ import type { ExponentialClient } from '@exponentialcms/client';
 import type { AuthorizationServer } from './endpoints.js';
 import { AuthError } from './errors.js';
 
-/** The account pages of an Exponential site. */
+/**
+ * The account pages of an Exponential site.
+ *
+ * @example
+ * ```ts
+ * import { accountLinks, exponentialServer, type AccountLinks } from '@exponentialcms/auth';
+ *
+ * const links: AccountLinks = accountLinks(exponentialServer('https://www.example.com'));
+ * console.log(links.twoFactor, links.passkeys);
+ * ```
+ */
 export interface AccountLinks {
   /** Registration (user/register). It takes no return address on 6.0.15: call login() again afterwards. */
   register: string;
@@ -52,7 +62,18 @@ export function accountLinks(server: Pick<AuthorizationServer, 'kind' | 'siteRoo
   };
 }
 
-/** Who a request runs as (GraphQL `currentUser`). */
+/**
+ * Who a request runs as (GraphQL `currentUser`).
+ *
+ * @example
+ * ```ts
+ * import { fetchCurrentUser, type CurrentUser } from '@exponentialcms/auth';
+ *
+ * const me: CurrentUser = await fetchCurrentUser(api);
+ * if (!me.anonymous) console.log(`signed in as ${me.login ?? me.id}`);
+ * declare const api: import('@exponentialcms/client').ExponentialClient;
+ * ```
+ */
 export interface CurrentUser {
   id: number;
   login: string | null;

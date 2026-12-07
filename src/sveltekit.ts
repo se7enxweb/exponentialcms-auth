@@ -6,13 +6,40 @@
 import type { AuthStrategy } from '@exponentialcms/client';
 import { withSession, type AuthHandlers } from './server.js';
 
-/** The part of SvelteKit's RequestEvent the hook uses. */
+/**
+ * The part of SvelteKit's RequestEvent the hook uses.
+ *
+ * @example
+ * ```ts
+ * import { exponentialAuthHandle, type AuthHandleEventLike } from '@exponentialcms/auth/sveltekit';
+ *
+ * // the hook takes any event with a Web Request and a locals object
+ * const event: AuthHandleEventLike = { request: new Request('https://app.example.com/'), locals: {} };
+ * const response = await exponentialAuthHandle(auth)({ event, resolve: () => new Response('page') });
+ * declare const auth: import('@exponentialcms/auth/server').AuthHandlers;
+ * ```
+ */
 export interface AuthHandleEventLike {
   request: Request;
   locals: object;
 }
 
-/** What the hook puts into `event.locals[localsKey]`. */
+/**
+ * What the hook puts into `event.locals[localsKey]`.
+ *
+ * @example
+ * ```ts
+ * import type { AuthLocals } from '@exponentialcms/auth/sveltekit';
+ * import { createClient } from '@exponentialcms/client';
+ *
+ * // src/routes/account/+page.server.ts
+ * export async function load({ locals }: { locals: { auth: AuthLocals } }) {
+ *   if (!locals.auth.authenticated) return { user: null };
+ *   const api = createClient({ url: 'https://www.example.com', auth: locals.auth.auth });
+ *   return { user: await api.request('{ currentUser { name login } }') };
+ * }
+ * ```
+ */
 export interface AuthLocals {
   authenticated: boolean;
   /** The `sub` of the validated id_token, when the server sends one. */
@@ -29,9 +56,9 @@ export interface AuthLocals {
  * ```ts
  * // src/hooks.server.ts
  * import { exponentialAuthHandle } from '@exponentialcms/auth/sveltekit';
- * import { auth } from '$lib/server/auth';
  *
- * export const handle = exponentialAuthHandle(auth);
+ * export const handle = exponentialAuthHandle(auth); // auth: createAuthHandlers(...) from $lib/server/auth
+ * declare const auth: import('@exponentialcms/auth/server').AuthHandlers;
  * ```
  */
 export function exponentialAuthHandle<E extends AuthHandleEventLike>(

@@ -6,7 +6,23 @@
 import { AuthError } from './errors.js';
 import { detectKernelPieces, isMetadata, piecesFromMetadata, type KernelPieceName, type KernelPieces, type ProviderMetadata } from './kernel.js';
 
-/** The fetch this package calls (the platform's by default). */
+/**
+ * The fetch this package calls (the platform's by default).
+ *
+ * @example
+ * ```ts
+ * import { refreshTokens, type FetchLike } from '@exponentialcms/auth';
+ *
+ * const logged: FetchLike = (input, init) => {
+ *   console.log('token request', init?.method);
+ *   return fetch(input, init);
+ * };
+ * const tokens = await refreshTokens(server, client, refreshToken, { fetch: logged });
+ * declare const server: import('@exponentialcms/auth').AuthorizationServer;
+ * declare const client: import('@exponentialcms/auth').ClientConfig;
+ * declare const refreshToken: string;
+ * ```
+ */
 export type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
 /**
@@ -24,7 +40,17 @@ export async function fetchWithoutRedirect(fetcher: FetchLike, url: string, init
   return response;
 }
 
-/** The endpoints of an authorization server. */
+/**
+ * The endpoints of an authorization server.
+ *
+ * @example
+ * ```ts
+ * import { exponentialServer, type AuthorizationServer } from '@exponentialcms/auth';
+ *
+ * const server: AuthorizationServer = exponentialServer('https://www.example.com', { siteaccess: 'site' });
+ * console.log(server.authorizationEndpoint, server.tokenEndpoint);
+ * ```
+ */
 export interface AuthorizationServer {
   /** `exponential`: an Exponential site; features it lacks throw KernelPieceMissingError. */
   kind: 'exponential' | 'oidc';
@@ -46,7 +72,23 @@ export interface AuthorizationServer {
   metadata?: ProviderMetadata;
 }
 
-/** The application as the authorization server knows it (registered at Setup > oAuth admin on Exponential). */
+/**
+ * The application as the authorization server knows it (registered at Setup > oAuth admin on Exponential).
+ *
+ * @example
+ * ```ts
+ * import type { ClientConfig } from '@exponentialcms/auth';
+ *
+ * // a public client (single-page or native app): no secret
+ * const spa: ClientConfig = { clientId: 'my-spa', redirectUri: 'https://app.example.com/callback' };
+ * // a confidential client (a server, BFF): the secret comes from the server's environment, never from browser code
+ * const bff: ClientConfig = {
+ *   clientId: 'my-app',
+ *   clientSecret: process.env['EXP_CLIENT_SECRET'] ?? '',
+ *   redirectUri: 'https://app.example.com/auth/callback',
+ * };
+ * ```
+ */
 export interface ClientConfig {
   clientId: string;
   /** Only for a confidential client on a server (BFF): never in code that runs in a browser or an app. */
@@ -57,7 +99,17 @@ export interface ClientConfig {
   scope?: string;
 }
 
-/** Options of {@link exponentialServer}. */
+/**
+ * Options of {@link exponentialServer}.
+ *
+ * @example
+ * ```ts
+ * import { exponentialServer, type ExponentialServerOptions } from '@exponentialcms/auth';
+ *
+ * const options: ExponentialServerOptions = { siteaccess: 'site', pieces: ['revocation'] };
+ * const server = exponentialServer('https://www.example.com', options);
+ * ```
+ */
 export interface ExponentialServerOptions {
   /** The siteaccess in the address, for sites that match siteaccesses by URI (`/site/oauth/authorize`). */
   siteaccess?: string;
