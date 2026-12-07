@@ -5,7 +5,7 @@
  * the pieces it knows the site has.
  */
 
-import type { FetchLike } from './endpoints.js';
+import { fetchWithoutRedirect, type FetchLike } from './endpoints.js';
 
 /** The missing pieces, with the endpoint or signature proposed for each. */
 export const KERNEL_PIECES = {
@@ -156,9 +156,9 @@ export async function detectKernelPieces(
   const fetcher = options.fetch ?? globalThis.fetch;
   const url = `${site.replace(/\/+$/, '')}/.well-known/openid-configuration`;
   try {
-    const init: RequestInit = { headers: { Accept: 'application/json' }, redirect: 'error' };
+    const init: RequestInit = { headers: { Accept: 'application/json' } };
     if (options.signal) init.signal = options.signal;
-    const response = await fetcher(url, init);
+    const response = await fetchWithoutRedirect(fetcher, url, init);
     if (!response.ok) return { pieces: new Set(), metadata: undefined };
     const body: unknown = await response.json();
     if (!isMetadata(body)) return { pieces: new Set(), metadata: undefined };

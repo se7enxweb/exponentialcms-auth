@@ -9,6 +9,21 @@ import { detectKernelPieces, isMetadata, piecesFromMetadata, type KernelPieceNam
 /** The fetch this package calls (the platform's by default). */
 export type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
+/**
+ * Fetches without ever following a redirect, in every runtime: the request goes out with `redirect: 'manual'` (workerd
+ * refuses `redirect: 'error'`), and a redirect answer (3xx, or a browser's opaque redirect) is refused like a network
+ * error. Token, discovery, JWKS and UserInfo requests use it, so a token or a code is never replayed to another
+ * address. Internal: not part of the public API.
+ */
+export async function fetchWithoutRedirect(fetcher: FetchLike, url: string, init: RequestInit): Promise<Response> {
+  const response = await fetcher(url, { ...init, redirect: 'manual' });
+  if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new TypeError(`a redirect was refused (HTTP ${response.status})`);
+  }
+  return response;
+}
+
 /** The endpoints of an authorization server. */
 export interface AuthorizationServer {
   /** `exponential`: an Exponential site; features it lacks throw KernelPieceMissingError. */

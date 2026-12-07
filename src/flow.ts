@@ -5,7 +5,7 @@
 
 import { randomString, timingSafeEqual } from './crypto.js';
 import type { AuthorizationServer, ClientConfig, FetchLike } from './endpoints.js';
-import { assertSecureUrl } from './endpoints.js';
+import { assertSecureUrl, fetchWithoutRedirect } from './endpoints.js';
 import { AuthError, OAuthError, scrub } from './errors.js';
 import { KernelPieceMissingError, requireKernelPiece } from './kernel.js';
 import { createPkcePair } from './pkce.js';
@@ -288,11 +288,10 @@ async function postForm(
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
     body: body.toString(),
-    redirect: 'error',
   };
   if (options.signal) init.signal = options.signal;
   try {
-    return await fetcher(endpoint, init);
+    return await fetchWithoutRedirect(fetcher, endpoint, init);
   } catch (error) {
     if (error instanceof Error && error.name === 'AbortError') throw error;
     const message = error instanceof Error ? error.message : String(error);

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { AuthError, KernelPieceMissingError, OAuthError, exponentialServer } from '../src/index.js';
+import { AuthError, KernelPieceMissingError, OAuthError, detectKernelPieces, exponentialServer, refreshTokens } from '../src/index.js';
 import { createJwksCache, decodeJwt, discover, fetchUserInfo, idTokenValidator, staticKeys, validateIdToken, type ValidateIdTokenOptions } from '../src/oidc.js';
 import { createSigner, unsignedJwt } from './helpers/jwt.js';
 import { fakeProvider } from './helpers/provider.js';
@@ -134,4 +134,26 @@ test('idTokenValidator and fetchUserInfo are guarded on Exponential 6.0.15 and w
   assert.equal(info.sub, '14');
   await assert.rejects(fetchUserInfo(server, 'at-1', { fetch: provider.fetch, expectedSub: '99' }), AuthError);
   await assert.rejects(fetchUserInfo(server, 'nope', { fetch: provider.fetch }), (e: unknown) => e instanceof OAuthError && e.status === 401);
+});
+
+test('no request follows a redirect, in a form every runtime accepts: redirect "manual", and a 3xx answer is refused', async () => {
+  // workerd refuses redirect: 'error' ("does not make sense at the edge"), so the package sends 'manual' and refuses
+  // the redirect itself
+  const modes: (string | undefined)[] = [];
+  const redirecting = async (_input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    modes.push(init?.redirect);
+    return new Response(null, { status: 302, headers: { Location: 'https://elsewhere.example/' } });
+  };
+  const server = exponentialServer('https://cms.example.com');
+  const client = { clientId: 'app', redirectUri: 'https://app.example.com/callback' };
+  await assert.rejects(() => refreshTokens(server, client, 'rt-1', { fetch: redirecting }), (e) => e instanceof AuthError && e.code === 'network');
+  await assert.rejects(() => discover('https://id.example.com', { fetch: redirecting }), (e) => e instanceof AuthError && e.code === 'network');
+  await assert.rejects(
+    () => fetchUserInfo({ ...server, kind: 'oidc', userinfoEndpoint: 'https://cms.example.com/userinfo' }, 'at-1', { fetch: redirecting }),
+    (e) => e instanceof AuthError && e.code === 'network',
+  );
+  await assert.rejects(() => createJwksCache('https://id.example.com/jwks', { fetch: redirecting }).getKey('k1', 'RS256'), (e) => e instanceof AuthError);
+  assert.equal((await detectKernelPieces('https://cms.example.com', { fetch: redirecting })).pieces.size, 0);
+  assert.ok(modes.length >= 5);
+  assert.ok(modes.every((m) => m === 'manual'), `redirect modes: ${JSON.stringify(modes)}`);
 });

@@ -5,7 +5,7 @@
  */
 
 import { base64UrlDecode, timingSafeEqual, utf8, webCrypto } from './crypto.js';
-import { assertSecureUrl, serverFromMetadata, type AuthorizationServer, type ClientConfig, type FetchLike } from './endpoints.js';
+import { assertSecureUrl, fetchWithoutRedirect, serverFromMetadata, type AuthorizationServer, type ClientConfig, type FetchLike } from './endpoints.js';
 import { AuthError, OAuthError, scrub } from './errors.js';
 import { isMetadata, requireKernelPiece } from './kernel.js';
 
@@ -177,7 +177,7 @@ export function createJwksCache(jwksUri: string, options: JwksCacheOptions = {})
       const fetcher = options.fetch ?? globalThis.fetch;
       let response: Response;
       try {
-        response = await fetcher(jwksUri, { headers: { Accept: 'application/json' }, redirect: 'error' });
+        response = await fetchWithoutRedirect(fetcher, jwksUri, { headers: { Accept: 'application/json' } });
       } catch (error) {
         throw new AuthError('network', `The JWKS cannot be fetched: ${scrub(error instanceof Error ? error.message : String(error))}`);
       }
@@ -359,9 +359,9 @@ export async function discover(issuer: string, options: DiscoverOptions = {}): P
   const fetcher = options.fetch ?? globalThis.fetch;
   let response: Response;
   try {
-    const init: RequestInit = { headers: { Accept: 'application/json' }, redirect: 'error' };
+    const init: RequestInit = { headers: { Accept: 'application/json' } };
     if (options.signal) init.signal = options.signal;
-    response = await fetcher(`${base}/.well-known/openid-configuration`, init);
+    response = await fetchWithoutRedirect(fetcher, `${base}/.well-known/openid-configuration`, init);
   } catch (error) {
     throw new AuthError('network', `The discovery document cannot be fetched: ${scrub(error instanceof Error ? error.message : String(error))}`);
   }
@@ -436,11 +436,11 @@ export async function fetchUserInfo(
   if (!server.userinfoEndpoint) throw new AuthError('invalid_config', 'The server has no userinfo_endpoint');
   assertSecureUrl(server.userinfoEndpoint, 'userinfo_endpoint');
   const fetcher = options.fetch ?? globalThis.fetch;
-  const init: RequestInit = { headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' }, redirect: 'error' };
+  const init: RequestInit = { headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' } };
   if (options.signal) init.signal = options.signal;
   let response: Response;
   try {
-    response = await fetcher(server.userinfoEndpoint, init);
+    response = await fetchWithoutRedirect(fetcher, server.userinfoEndpoint, init);
   } catch (error) {
     throw new AuthError('network', `The UserInfo endpoint cannot be reached: ${scrub(error instanceof Error ? error.message : String(error), [accessToken])}`);
   }
