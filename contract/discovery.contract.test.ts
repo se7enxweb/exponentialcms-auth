@@ -18,5 +18,10 @@ test('the site answers a discovery document, or none at all (6.0.15): either way
     assert.ok(pieces.has('discovery'));
     assert.equal(new URL(metadata.issuer).origin, new URL(site).origin);
   }
-  assert.match(server.tokenEndpoint, /^https:\/\//);
+  // tokens travel over https only; the SDK allows http for a local site (a development container), so a local http
+  // base may answer an http token endpoint, and any other base must answer https
+  const base = new URL(site);
+  const local = base.hostname === 'localhost' || base.hostname === '127.0.0.1' || base.hostname === '[::1]';
+  if (base.protocol === 'https:' || !local) assert.match(server.tokenEndpoint, /^https:\/\//);
+  else assert.equal(new URL(server.tokenEndpoint).protocol, base.protocol);
 });
