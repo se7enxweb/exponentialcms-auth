@@ -42,5 +42,18 @@ to npm; everything since the start of the package is listed here.
 - Added: An absolute session lifetime in the BFF (`absoluteMaxAgeSeconds`, 30 days), one transaction cookie per
   sign-in (`maxPendingSignIns`), Fetch Metadata with an Origin allow-list, an HKDF-derived cookie key id, and a
   bounded use of stale JWKS keys when the provider is down.
+- Added: `npm run docs:api` writes docs/api-reference.md from the TSDoc of every entry point (`.`, `./browser`,
+  `./server`, `./oidc`, `./sveltekit`); every export has a summary and an example, and `npm run docs:check`
+  type-checks every TypeScript block of the README, the guides and the reference against the built package.
+- Updated: The README follows the shared standard: install with the peer dependency, quick starts, configuration and
+  error tables, a runtime compatibility table, and security notes on tokens, the sealed session cookie and its
+  secrets, and what must never reach a browser bundle.
+- Added: Runtime cases (test/runtime/cases.mjs) run PKCE, the sealed cookie, the token exchange and refresh, discovery
+  over real HTTP and the whole BFF sign-in in Node.js, Bun, Deno and workerd; CI runs them on every push.
+- Updated: Token, discovery, JWKS and UserInfo requests go out with `redirect: 'manual'` and refuse a redirect answer
+  themselves. They used `redirect: 'error'`, which Cloudflare Workers (workerd) refuses, so the token exchange,
+  refresh and the BFF sign-in failed there; found by the new runtime cases, covered by a unit test.
+- Updated: The discovery contract test accepts an http token endpoint for a local http site (a development
+  container), as the package itself does; every other site must still answer https.
 - Added: `docs/design.md` with what the kernel offers, the flows, the threat model and the missing kernel pieces with
   proposed endpoints; `docs/guide.md`.
