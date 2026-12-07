@@ -1,0 +1,70 @@
+name: Release
+
+# Publishes this package to npm when a tag v<version> is pushed, with npm provenance (the package page links the
+# exact commit and this workflow run). The tag must be on main and equal the version in package.json, and that
+# version must not be on npm yet: a published version is never changed or replaced.
+#
+# Authentication: the repository (or organization) secret NPM_TOKEN, a granular npm access token with "Read and
+# write" on the @exponentialcms packages. Once a package exists on npm, trusted publishing can replace the token
+# (npmjs.com, the package's settings, "Trusted Publisher": GitHub Actions, se7enxweb/<this repository>, workflow
+# release.yml); npm then authenticates this workflow through its OIDC token and NPM_TOKEN can be removed.
+#
+# Copied from exponentialcms-ci/templates/release.yml: change it there, then in every package.
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    uses: se7enxweb/exponentialcms-ci/.github/workflows/package-ci.yml@main
+    with:
+      release: true
+
+  publish:
+    name: npm publish --provenance
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: 'https://registry.npmjs.org'
+      # trusted publishing (OIDC) needs npm 11.5.1 or later
+      - run: npm install --global npm@11.21.3
+      - name: The tag is on main, is the package's version, and that version is not on npm yet
+        run: |
+          name=$(node -p 'require("./package.json").name')
+          version=$(node -p 'require("./package.json").version')
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then echo "::error::the tag $GITHUB_REF_NAME is not v$version (package.json)"; exit 1; fi
+          git fetch --quiet origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then echo "::error::the tag is not on main"; exit 1; fi
+          if npm view "$name@$version" version > /dev/null 2>&1; then echo "::error::$name@$version is already on npm; a published version is never replaced"; exit 1; fi
+          echo "NAME=$name" >> "$GITHUB_ENV"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - run: npm ci
+      - name: npm publish
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish --provenance --access public
+      - name: The registry has it, with provenance
+        run: |
+          for _ in $(seq 1 30); do npm view "$NAME@$VERSION" version > /dev/null 2>&1 && break; sleep 10; done
+          npm view "$NAME@$VERSION" name version dist.integrity dist.tarball
+          attestations=$(npm view "$NAME@$VERSION" dist.attestations.url)
+          if [ -z "$attestations" ]; then echo "::error::$NAME@$VERSION has no provenance attestation"; exit 1; fi
+          echo "provenance: $attestations"
