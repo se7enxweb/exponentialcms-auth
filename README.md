@@ -22,9 +22,6 @@ with Web Locks, per BFF coordinator), and passes them to `@exponentialcms/client
 
 ## Install
 
-> Not on npm yet: until the first release, install it from GitHub:
-> `npm i github:se7enxweb/exponentialcms-auth @exponentialcms/client`.
-
 ```sh
 npm i @exponentialcms/auth @exponentialcms/client
 ```
