@@ -1,13 +1,20 @@
 name: Release
 
-# Publishes this package to npm when a tag v<version> is pushed, with npm provenance (the package page links the
-# exact commit and this workflow run). The tag must be on main and equal the version in package.json, and that
-# version must not be on npm yet: a published version is never changed or replaced.
+# Publishes this package to npm when a tag v<version> is pushed, from a GitHub-hosted runner with npm provenance (the
+# package page links the exact commit and this workflow run). npm generates provenance only on cloud-hosted runners
+# with the id-token: write permission; self-hosted runners cannot publish with it, so this job never runs on them.
+# The tag must be on main and equal the version in package.json, and that version must not be on npm yet: a published
+# version is never changed or replaced.
 #
-# Authentication: the repository (or organization) secret NPM_TOKEN, a granular npm access token with "Read and
-# write" on the @exponentialcms packages. Once a package exists on npm, trusted publishing can replace the token
-# (npmjs.com, the package's settings, "Trusted Publisher": GitHub Actions, se7enxweb/<this repository>, workflow
-# release.yml); npm then authenticates this workflow through its OIDC token and NPM_TOKEN can be removed.
+# Authentication, in this order:
+#   1. trusted publishing (OIDC, no stored token): npmjs.com, the package's settings, "Trusted Publisher", GitHub
+#      Actions, se7enxweb/<this repository>, workflow release.yml (or npm trust github <package> --file release.yml
+#      --repo se7enxweb/<this repository> --allow-publish --allow-stage-publish). npm then publishes directly.
+#   2. the repository (or organization) secret NPM_TOKEN, a granular npm access token on the @exponentialcms packages.
+# When npm refuses a direct publish (E_STAGE_REQUIRED, a package that is not on npm yet, or a token that may only
+# stage), the job stages the same version from this run instead: npm stage publish --provenance. A staged version is
+# not installable until a maintainer approves it with two-factor authentication on npmjs.com (Staged Packages);
+# release-publish.mjs --check-approved then verifies it (integrity, provenance) and creates the GitHub release.
 #
 # Copied from exponentialcms-ci/templates/release.yml: change it there, then in every package.
 
@@ -32,7 +39,7 @@ jobs:
     name: npm publish --provenance
     needs: verify
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     permissions:
       contents: read
       id-token: write
@@ -44,7 +51,7 @@ jobs:
         with:
           node-version: 24
           registry-url: 'https://registry.npmjs.org'
-      # trusted publishing (OIDC) needs npm 11.5.1 or later
+      # trusted publishing needs npm 11.5.1 or later, staged publishing 11.15.0 or later (and Node.js 22.14 or later)
       - run: npm install --global npm@11.21.3
       - name: The tag is on main, is the package's version, and that version is not on npm yet
         run: |
@@ -57,14 +64,33 @@ jobs:
           echo "NAME=$name" >> "$GITHUB_ENV"
           echo "VERSION=$version" >> "$GITHUB_ENV"
       - run: npm ci
-      - name: npm publish
+      - name: npm publish --provenance, or npm stage publish --provenance when npm asks for staging
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: npm publish --provenance --access public
+        run: |
+          log="$RUNNER_TEMP/publish.log"
+          set +e
+          npm publish --provenance --access public 2>&1 | tee "$log"
+          rc=${PIPESTATUS[0]}
+          set -e
+          if [ "$rc" -eq 0 ]; then echo "MODE=published" >> "$GITHUB_ENV"; exit 0; fi
+          # a refused publish changes nothing on the registry, so staging the same version from this run is safe
+          if grep -qE 'E_STAGE_REQUIRED|code E404|code E403|code ENEEDAUTH|code EOTP' "$log"; then
+            echo "::notice::npm refused a direct publish of $NAME@$VERSION; staging it with provenance"
+            npm stage publish --provenance --access public
+            echo "MODE=staged" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          exit "$rc"
       - name: The registry has it, with provenance
+        if: env.MODE == 'published'
         run: |
           for _ in $(seq 1 30); do npm view "$NAME@$VERSION" version > /dev/null 2>&1 && break; sleep 10; done
           npm view "$NAME@$VERSION" name version dist.integrity dist.tarball
           attestations=$(npm view "$NAME@$VERSION" dist.attestations.url)
           if [ -z "$attestations" ]; then echo "::error::$NAME@$VERSION has no provenance attestation"; exit 1; fi
           echo "provenance: $attestations"
+      - name: Waits for approval
+        if: env.MODE == 'staged'
+        run: |
+          echo "::notice::$NAME@$VERSION is staged with provenance: approve it on npmjs.com -> Staged Packages; release-publish.mjs --check-approved then verifies it (integrity, provenance) and creates the GitHub release"
