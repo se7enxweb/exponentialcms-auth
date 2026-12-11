@@ -85,7 +85,8 @@ jobs:
       - name: The registry has it, with provenance
         if: env.MODE == 'published'
         run: |
-          for _ in $(seq 1 30); do npm view "$NAME@$VERSION" version > /dev/null 2>&1 && break; sleep 10; done
+          # the registry may answer "being processed" for a few minutes after a publish: wait up to 15 minutes
+          for _ in $(seq 1 90); do npm view "$NAME@$VERSION" dist.attestations.url 2>/dev/null | grep -q . && break; sleep 10; done
           npm view "$NAME@$VERSION" name version dist.integrity dist.tarball
           attestations=$(npm view "$NAME@$VERSION" dist.attestations.url)
           if [ -z "$attestations" ]; then echo "::error::$NAME@$VERSION has no provenance attestation"; exit 1; fi
