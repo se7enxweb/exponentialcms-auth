@@ -1,6 +1,6 @@
 {
   "name": "@exponentialcms/auth",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Sign users of an Exponential site, or any OpenID Connect provider, into apps: authorization code with PKCE where the site's own web form does login and two-step sign-in, single-flight token refresh, a browser redirect flow, a back end for front end with an encrypted HttpOnly cookie, and id_token validation with JWKS.",
   "keywords": [
     "exponential",
