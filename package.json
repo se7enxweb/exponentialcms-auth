@@ -114,8 +114,8 @@
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
-    "@exponentialcms/client": "^1.0.2",
-    "@exponentialcms/mock": "^1.0.2",
+    "@exponentialcms/client": "^1.0.3",
+    "@exponentialcms/mock": "^1.0.4",
     "@types/node": "20.19.43",
     "eslint": "10.16.0",
     "typescript": "5.9.3",
